@@ -8,7 +8,7 @@
     "build": "tsc --noEmit && vite build && node scripts/portable.mjs",
     "preview": "vite preview --host",
     "test": "vitest run",
-    "test:e2e": "npm run build && node test/e2e.mjs && node test/discover-e2e.mjs && node test/practice-e2e.mjs && node test/ipad.mjs"
+    "test:e2e": "npm run build && node test/e2e.mjs && node test/discover-e2e.mjs && node test/practice-e2e.mjs && node test/melody-e2e.mjs && node test/ipad.mjs"
   },
   "dependencies": {
     "@fontsource/dm-sans": "^5.2.5",

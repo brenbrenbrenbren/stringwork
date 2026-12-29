@@ -14,6 +14,10 @@ An iPad-first guitar practice app. Pieces store timed notes and fingerings. Chan
 
 ## Practice
 
+[Try the melody of Singing Sixths](https://brenbrenbrenbren.github.io/stringwork/#melody). Press **Play** to hear the upper line at 75% speed. Tap **Add harmony** to put the lower notes back under the same fingers.
+
+On lines with simultaneous notes, **Melody only** is available in Discover, Practice and Write. It keeps the highest pitch at each attack on its original string and fret. It starts without chord backing. Keep your key, loop and tempo as you switch. Tapping a fret previews the top note. Restore harmony to edit the full part or earn clean reps toward mastery. Your saved notes stay intact.
+
 Tap **Start slow**, then **Play**. The initial setting is 50%. Adjust it with – or + while stopped. Each pass adds five percentage points up to 100%. In Take Turns, your reply gets the same tempo as the example. Stop returns to the chosen start. Clean and Miss register your own assessment. The automatic ramp gives no mastery credit.
 
 Tap a bar to loop it or a fret to edit it. Your edits are saved on this device. Editing a starter or transposition creates a separate copy. **Next →** also works with the right arrow on a keyboard or pedal. **Switch → Play hands-free from here** runs each piece three times, once around the list. In a saved repertoire with at least two pieces, start on a saved piece to play just that repertoire. The ramp restarts for each piece. Passed and undecided lines stay out of automatic rotation. You can still pick one directly.

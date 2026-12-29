@@ -14,6 +14,14 @@ To rebuild, download the WAV ZIP from [Meta Nylon v1.0.1](https://github.com/fac
 
 Download the instrument archive from the [v1.000 release](https://github.com/sfzinstruments/karoryfer.black-and-green-guitars/releases/tag/v1.000) and run `python3 scripts/prepare-electric.py PATH_TO_ZIP` with NumPy, SciPy and ffmpeg. The release file is `Karoryfer_Black_And_Green_Guitars_1000.zip`, SHA-256 `ba95221d32fb6386c5d0a0799b93904fd55520aca017c5f121da290075c140c0`. The source snapshot can have damaged WAVs due to line ending conversion.
 
+## What to listen for in a run
+
+Use *Late Turn* at 104 bpm, line only, for a level-matched audition. Listen to the first pull-off and the slide across the first bar line. Can you hear the new pitch without a second hard pick attack? Then listen to the consecutive pull-offs in bar three. Check a slower pass independently. The arrangement, note lengths, fingerings and dynamics should be recoverable from the score.
+
+- The original [Green instrument](https://shop.karoryfer.com/pages/free-black-and-green-guitars) includes separate hammer-on recordings. Its [SFZ program](https://github.com/sfzinstruments/karoryfer.black-and-green-guitars/blob/main/Programs/01-green_keyswitch.sfz) selects them with MIDI note 38. The web electric uses the regular picks. A local comparison can pair [sfizz](https://github.com/sfztools/sfizz) with [GuitarML’s clean amp captures](https://guitarml.com/tonelibrary/tonelib-pro.html). The library has no separate pull-off recordings.
+- [Ample Guitar M Lite](https://amplesound.net/en/pro-pd.asp?id=7) supports hammer-ons, pull-offs and legato slides for free. The free version is fingerstyle and reuses a pitch across fret positions. [Bedroom Producers Blog’s hands-on comparison](https://bedroomproducersblog.com/free-vst-plugins/guitar/) describes the download accounts and tested platforms. Evaluate single-note lead parts separately from strumming.
+- A [VI-Control discussion of playable melodies](https://vi-control.net/community/threads/are-the-spitfire-acoustic-guitars-good.161884/) flags unpredictable string changes during slides. [Picked Acoustic](https://www.native-instruments.com/products/session-guitarist-picked-acoustic) offers a dedicated melody instrument and is [included in NI 360 Plus](https://support.native-instruments.com/support/solutions/articles/69000879201-ni-360-bundle-what-s-included-). Check the string, articulation and release in the actual run before considering a paid patch.
+
 ## Other free options
 
 - [Shreddage 3 Stratus Free](https://impactsoundworks.com/product/shreddage-3-stratus-free-kp/) is a neck-pickup electric guitar for Kontakt Player. It requires separate installation.

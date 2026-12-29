@@ -1133,6 +1133,8 @@ kbd {
 }
 .studio-controls summary { cursor: pointer; padding-block: 12px; }
 .sheet-section .voice-option + .field-label { margin-top: 18px; }
+.melody-switch { min-width: 125px; color: var(--amber); }
+.melody-switch.isolated { color: var(--sage); border-color: var(--sage); }
 
 /* A swipe may start on the staff. Keep normal vertical scrolling on long lines. */
 .stage { overflow-x: clip; }
@@ -1167,6 +1169,8 @@ kbd {
   #swipe-card .card-kicker { font-size: 12px; }
   #swipe-card .card-play-group { flex: 1; gap: 6px; }
   #swipe-card .card-play-group button { padding-inline: 11px; }
+  #swipe-card .card-play-group:has(.melody-switch) button { font-size: 14px; padding-inline: 8px; }
+  #swipe-card .melody-switch { min-width: 110px; }
   #swipe-card .play-big { min-width: 72px; flex: 1; }
   #swipe-card .card-reason { display: none; }
   #swipe-card .card-meta .ghost { padding-inline: 11px; font-size: 14px; }
@@ -1174,4 +1178,8 @@ kbd {
   .swipe-bar button { padding-inline: 3px; font-size: 13px; }
   .swipe-hint { font-size: 12.5px; padding-inline: 6px; }
   #toast { width: max-content; max-width: 92vw; font-size: 13px; }
+}
+@media (max-width: 385px) {
+  #swipe-card .card-play-group:has(.melody-switch) { gap: 4px; }
+  #swipe-card .card-play-group:has(.melody-switch) button { padding-inline: 5px; min-width: 44px; font-size: 13px; }
 }

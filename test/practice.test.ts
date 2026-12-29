@@ -3,7 +3,7 @@ import { writeMidi } from 'midi-file';
 import { existsSync } from 'node:fs';
 import { detectMelody, melodyText } from '../src/audio/transcribe';
 import { fingerPosition, guitarAsset } from '../src/audio/samples';
-import { practicePass, type PracticeRun } from '../src/core/practice';
+import { hasHarmony, melodyBars, practicePass, type PracticeRun } from '../src/core/practice';
 import { exportLine, importLine, importMidi } from '../src/core/import';
 import { STARTER_REPERTOIRE } from '../src/core/repertoire';
 import { OPEN, pitch, chordTones, spansOf, spanAt } from '../src/core/theory';
@@ -13,6 +13,49 @@ import { defaultPreferences, exportPrivateBackup, importPrivateBackup } from '..
 
 const base: PracticeRun = {start: 50, mode: 'lead', pieces: 1, ramp: true};
 const details = {title: 'Fragment', key: {tonic:9, minor:false}, tempo:80, beats:4 as const, chords:'A E'};
+
+describe('Melody before double stops', () => {
+  it('combines simultaneous voices, keeps the highest pitch even on a lower string, and preserves pauses', () => {
+    const source = [{seed: 5, notes: [
+      {at: 0, d: 3, spots: [{s: 4, f: 8}, {s: 5, f: 0}], ring:true, vel:.7},
+      {at: 0, d: 4, spots: [{s: 1, f: 0}]},
+      {at: 1.5, d: .25, spots: [{s: 4, f: 6}], how: 'pull' as const},
+      {at: 3, d: 1, spots: [{s: 5, f: 0}], how: 'hammer' as const},
+    ]}];
+    const original = structuredClone(source);
+    expect(hasHarmony(source)).toBe(true);
+    const top = melodyBars(source);
+    expect(hasHarmony(top)).toBe(false);
+    expect(top[0].notes.map(n => [n.at,n.d,n.spots[0].s,n.spots[0].f,n.how])).toEqual([
+      [0,1.5,4,8,undefined],[1.5,.25,4,6,'pull'],[3,1,5,0,undefined],
+    ]);
+    expect(top[0].notes[0].vel).toBe(.7);
+    expect(top[0].notes[0].ring).toBe(false);
+    top[0].notes[0].spots[0].f = 0;
+    expect(source).toEqual(original);
+  });
+  it('finds double stops stored independently by MIDI and pitch-name imports', () => {
+    const part = importLine('E4+C#4:1 F#4+D4:1 R:1 A4:1', details);
+    expect(hasHarmony(part.bars)).toBe(true);
+    expect(melodyBars(part.bars)[0].notes.map(n => [n.at,pitch(n.spots[0])])).toEqual([[0,64],[1,66],[3,69]]);
+    expect(hasHarmony(STARTER_REPERTOIRE[0].bars)).toBe(false);
+  });
+  it('keeps every onset and its original top fingering for all starter pieces in all keys', () => {
+    for (const line of STARTER_REPERTOIRE) for (let tonic=0; tonic<12; tonic++) {
+      const { bars } = transposeLickToTonic(line, tonic);
+      const all = bars.flatMap(b=>b.notes);
+      const solo = melodyBars(bars).flatMap(b=>b.notes);
+      expect(solo.map(n=>n.at)).toEqual([...new Set(all.map(n=>n.at))].sort((a,b)=>a-b));
+      for (const n of solo) {
+        const shape = all.filter(event=>event.at===n.at).flatMap(event=>event.spots);
+        expect(n.spots).toHaveLength(1);
+        expect(shape).toContainEqual(n.spots[0]);
+        expect(pitch(n.spots[0])).toBe(Math.max(...shape.map(pitch)));
+      }
+    }
+  });
+});
+
 describe('Private device transfers', () => {
   it('preserves taste and practice while leaving studio access on the original device', () => {
     const prefs = defaultPreferences();

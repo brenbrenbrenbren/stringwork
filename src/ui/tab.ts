@@ -9,6 +9,8 @@ import type { Bar, Key, NoteEvent, Span } from '../core/types';
 
 export interface TabRenderState {
   bars: Bar[];
+  /** Use the full score for spacing when hiding the harmony. */
+  layoutBars?: Bar[];
   spans: Span[];
   key: Key;
   beats: 3 | 4;
@@ -161,8 +163,9 @@ export class TabSheet {
     const width = this.host.clientWidth;
     if (!s || width < 40) return;
 
-    const sparseFive = s.bars.length === 5 && s.bars.every(bar => bar.notes.length <= 7);
-    const spacing = s.bars.map((bar, i) => fretSpacing(bar, i * s.beats, s.beats));
+    const layout = s.layoutBars ?? s.bars;
+    const sparseFive = layout.length === 5 && layout.every(bar => bar.notes.length <= 7);
+    const spacing = layout.map((bar, i) => fretSpacing(bar, i * s.beats, s.beats));
     const minBarW = Math.max(s.compact ? 162 : sparseFive ? 168 : 195, ...spacing.map(b => b.minimum));
     const avail = width - this.leftGutter - 4;
     const candidates = s.bars.length === 5 ? [5, 4, 2, 1] : [4, 2, 1];
