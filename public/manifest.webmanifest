@@ -1,0 +1,9 @@
+{
+  "name": "Stringwork",
+  "short_name": "Stringwork",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#0f0e0c",
+  "theme_color": "#0f0e0c",
+  "description": "Personal acoustic guitar and fiddle-on-guitar practice studio."
+}

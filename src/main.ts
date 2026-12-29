@@ -1,0 +1,1875 @@
+import '@fontsource/dm-sans/400.css';
+import '@fontsource/dm-sans/500.css';
+import '@fontsource/dm-sans/600.css';
+import '@fontsource/jetbrains-mono/500.css';
+import '@fontsource/jetbrains-mono/600.css';
+import '@fontsource/newsreader/400.css';
+import '@fontsource/newsreader/500.css';
+import './styles.css';
+
+import { practicePass, type PracticeRun } from './core/practice';
+import * as engine from './audio/engine';
+import * as recorder from './audio/recorder';
+import { STARTER_REPERTOIRE } from './core/repertoire';
+import {
+  createProgress,
+  isFullyMastered,
+  rankDiscoverFeed,
+  recordPracticeRep,
+  summarizeTaste,
+  updateTasteWeights,
+} from './core/taste';
+import {
+  MASTERY_SHIFTS,
+  guessKey,
+  keyName,
+  mod12,
+  noteName,
+  noteRole,
+  pitch,
+  readChords,
+  shortestShift,
+  spanAt,
+  spansOf,
+  transposeKey,
+  writeChords,
+} from './core/theory';
+import type {
+  AppPreferences,
+  Lick,
+  LineStyle,
+  NoteEvent,
+  PlayMode,
+  PracticeRoutine,
+  SwipeVerdict,
+  VoiceId,
+} from './core/types';
+import { interpretPlainRequest, nudgeNote, shiftNoteStrings, transposeLickToTonic, writeBars } from './core/writer';
+import { exportPrivateBackup, importPrivateBackup, loadPreferences, savePreferences } from './ui/store';
+import { openLineEditor } from './ui/bring';
+import { TabSheet } from './ui/tab';
+
+type View = 'discover' | 'practice' | 'write';
+type DiscoverFilter = 'for-you' | 'runs' | 'fiddle' | 'solos' | 'speed' | 'later' | 'repertoire';
+
+const $ = <T extends HTMLElement>(sel: string, root: ParentNode = document): T => root.querySelector<T>(sel)!;
+const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+
+// Public deployments use redistributable guitar banks only. The plugin host
+// is private to the local app and is never contacted by a hosted copy.
+const localApp = location.protocol === 'file:' || ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname)
+  || location.protocol === 'http:' && /^(?:10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.|.*\.local$)/.test(location.hostname);
+function availableVoices(settings: AppPreferences) {
+  if (!localApp) {
+    settings.sound.studioEndpoint = '';
+    settings.sound.studioToken = '';
+  }
+  if (!['picked', 'fingerstyle', 'electric'].includes(settings.sound.voice)
+      && !(settings.sound.studioEndpoint && ['studio','violin'].includes(settings.sound.voice))) {
+    settings.sound.voice = 'picked';
+  }
+}
+const audition = location.hash === '#listen';
+let prefs: AppPreferences = loadPreferences(audition);
+availableVoices(prefs);
+engine.setSoundConfig(prefs.sound);
+
+const initialHash = window.location.hash.replace('#', '');
+let view: View = audition ? 'practice' : initialHash === 'practice' || initialHash === 'write' ? initialHash : 'discover';
+let discoverFilter: DiscoverFilter = 'for-you';
+let cardSpeedPct = 100;
+let cardBacking = false;
+let replayReviewed = false;
+let skipped = new Set<string>();
+let undoSwipe: (() => void) | undefined;
+let moreLines: Lick[] = [];
+let cardListenStart = 0;
+let cardHeardSec = 0;
+
+// Active Practice state
+let practiceSource = audition ? STARTER_REPERTOIRE.find(l => l.id === 'singing-sixths-open-voice-leading')! : STARTER_REPERTOIRE[0];
+let practiceLick: Lick = transposeLickToTonic(structuredClone(practiceSource), prefs.homeTonic);
+let practiceOriginId: string = practiceSource.id;
+let practiceBaseKey = practiceSource.key;
+let practiceSpeedPct = audition ? 100 : 80;
+let ramp = false;
+let autoNext = false;
+let passNumber = 1;
+let practiceMode: PlayMode = audition ? 'lead' : 'both';
+let practiceVoice: VoiceId = initialHash === 'listen' ? 'fingerstyle' : prefs.sound.voice;
+let earFirst = false;
+let loopBars: [number, number] | null = null;
+let selectedBar: number | null = null;
+let selectedNote: NoteEvent | null = null;
+let activeRoutine: { routine: PracticeRoutine; stepIndex: number } | null = null;
+let compareStage: 'idle' | 'original' | 'mine' = 'idle';
+
+// Write / Ask state
+let writePromptText = '';
+let writeChordText = 'A E/G# F#m7 Dadd9';
+let writeStyle: LineStyle = 'mix';
+let writeBusy: 1 | 2 | 3 = 2;
+let writeBeats: 3 | 4 = 4;
+let writeAcoustic = prefs.acousticDefault;
+let draftSource = STARTER_REPERTOIRE[0];
+let draftLick: Lick = transposeLickToTonic(structuredClone(draftSource), prefs.homeTonic);
+
+let activeSheet: TabSheet | null = null;
+let toastTimer = 0;
+
+function persist(): void {
+  if (!savePreferences(prefs)) toast('Storage unavailable. Export a private backup before closing this tab.');
+}
+
+function toast(msg: string): void {
+  const el = $('#toast');
+  el.textContent = msg;
+  el.classList.add('on');
+  clearTimeout(toastTimer);
+  toastTimer = window.setTimeout(() => el.classList.remove('on'), 2800);
+}
+
+function allCatalog(): Lick[] {
+  return [...prefs.customLicks, ...STARTER_REPERTOIRE];
+}
+
+function voiceLabel(v: VoiceId): string {
+  if (v === 'picked') return 'Picked nylon';
+  if (v === 'electric') return 'Clean electric';
+  if (v === 'fingerstyle') return 'Fingerstyle';
+  if (v === 'studio') return 'Studio guitar';
+  if (v === 'violin') return prefs.sound.studioEndpoint ? 'Studio violin' : 'Solo violin';
+  return v === 'steel' ? 'Steel guitar' : 'Nylon guitar';
+}
+
+function selectedVoice(): VoiceId {
+  if (view === 'practice') return practiceVoice;
+  return prefs.sound.voice;
+}
+
+function refreshSoundLabel() {
+  const button = document.querySelector('.sound-btn');
+  if (button) button.innerHTML = '<span class="sound-dot"></span>' + esc(voiceLabel(selectedVoice()));
+}
+
+function resetRun() {
+  if (ramp) practiceSpeedPct = prefs.rampStart;
+  passNumber = 1;
+  refreshTempo();
+}
+
+function stopAllAudio(): void {
+  if (cardListenStart) {
+    cardHeardSec += (Date.now() - cardListenStart) / 1000;
+    cardListenStart = 0;
+  }
+  engine.stopPlayback();
+  resetRun();
+  recorder.stopTakePlayback();
+  compareStage = 'idle';
+  document.body.classList.remove('player-turn');
+}
+
+function currentLickForPlayback(): { lick: Lick; tempo: number; loop: [number, number]; mode: PlayMode; voice: VoiceId } {
+  if (view === 'discover') {
+    const feed = getDiscoverCards();
+    const card = feed[0]?.lick ?? STARTER_REPERTOIRE[0];
+    const transposed = transposeLickToTonic(card, prefs.homeTonic);
+    const voice = selectedVoice();
+    return {
+      lick: transposed,
+      tempo: (transposed.tempo * cardSpeedPct) / 100,
+      loop: [0, transposed.chords.length * transposed.beats],
+      mode: cardBacking ? 'both' : 'lead',
+      voice,
+    };
+  }
+  if (view === 'write') {
+    return {
+      lick: draftLick,
+      tempo: draftLick.tempo,
+      loop: [0, draftLick.chords.length * draftLick.beats],
+      mode: 'both',
+      voice: selectedVoice(),
+    };
+  }
+  return {
+    lick: practiceLick,
+    tempo: (practiceLick.tempo * practiceSpeedPct) / 100,
+    loop: loopBars
+      ? [loopBars[0] * practiceLick.beats, loopBars[1] * practiceLick.beats]
+      : [0, practiceLick.chords.length * practiceLick.beats],
+    mode: practiceMode,
+    voice: practiceVoice,
+  };
+}
+
+function makePlan() {
+  const ctx = currentLickForPlayback();
+  const notes = ctx.lick.bars.flatMap((b) => b.notes);
+  const spans = spansOf(ctx.lick.chords, ctx.lick.beats);
+  return {
+    notes,
+    spans,
+    beats: ctx.lick.beats,
+    loop: ctx.loop,
+    tempo: ctx.tempo,
+    mode: ctx.mode,
+    voice: ctx.voice,
+  };
+}
+
+function practiceList(): Lick[] {
+  const catalog = allCatalog();
+  const saved = catalog.filter(l => ['repertoire','favourite'].includes(prefs.progress[l.id]?.shelf));
+  const pool = saved.length >= 2 && saved.some(l => l.id === practiceOriginId) ? saved : catalog;
+  return pool.some(l => l.id === practiceOriginId) ? pool : [practiceLick, ...pool];
+}
+
+function savePracticeEdit() {
+  // Keep the original fingering available when editing a starter or a transposition.
+  if (!practiceLick.custom || practiceLick.key.tonic !== practiceBaseKey.tonic) {
+    practiceOriginId = practiceLick.id = 'edit-' + Date.now().toString(36);
+    practiceLick.title = practiceLick.title.slice(0, 110) + ' · edit';
+    practiceLick.custom = true;
+    practiceLick.createdAt = Date.now();
+    practiceBaseKey = practiceLick.key;
+    prefs.progress[practiceOriginId] = createProgress(practiceOriginId, 'repertoire');
+    toast('Saved a separate copy in your repertoire.');
+  }
+  practiceSource = structuredClone(practiceLick);
+  const index = prefs.customLicks.findIndex(l => l.id === practiceOriginId);
+  if (index === -1) prefs.customLicks.unshift(practiceSource);
+  else prefs.customLicks[index] = practiceSource;
+  if (draftLick.id === practiceOriginId) {
+    draftSource = practiceSource;
+    draftLick = structuredClone(practiceSource);
+  }
+  persist();
+}
+
+function refreshTempo() {
+  const out = document.querySelector('output[data-tempo]');
+  if (out) out.textContent = practiceSpeedPct + '% · ' + Math.round(practiceLick.tempo * practiceSpeedPct / 100) + ' bpm';
+  const status = document.querySelector('[data-pass]');
+  if (status) {
+    const turn = practiceMode === 'turns' ? (engine.isPlayerTurn() ? 'You · ' : 'Listen · ') : '';
+    const rep = autoNext ? passNumber + ' / 3' : 'Pass ' + passNumber;
+    status.textContent = turn + rep + (ramp && practiceSpeedPct >= 100 ? ' · At tempo' : '');
+  }
+}
+
+function practiceOptions(initial: engine.PlayPlan): engine.PlaybackOptions {
+  const catalog = practiceList();
+  const first = catalog.findIndex(l => l.id === practiceOriginId);
+  const order = autoNext && !loopBars ? [...catalog.slice(first + 1), ...catalog.slice(0, first)] : [];
+  const pieces = [practiceLick, ...order.map(l => transposeLickToTonic(structuredClone(l), prefs.homeTonic))];
+  const run: PracticeRun = { ramp, start: practiceSpeedPct, mode: practiceMode, pieces: pieces.length };
+  return {
+    planAt(turn) {
+      const pass = practicePass(run, turn);
+      if (!pass) return null;
+      const l = pieces[pass.index];
+      return { ...initial, tempo: l.tempo * pass.speed / 100, notes: l.bars.flatMap(b => b.notes),
+        spans: spansOf(l.chords, l.beats), beats: l.beats,
+        loop: pass.index === 0 ? initial.loop : [0, l.bars.length * l.beats] };
+    },
+    onPass(turn) {
+      const pass = practicePass(run, turn)!;
+      passNumber = pass.rep;
+      practiceSpeedPct = pass.speed;
+      if (pieces[pass.index] !== practiceLick) {
+        practiceLick = pieces[pass.index];
+        practiceSource = order[pass.index - 1];
+        practiceOriginId = practiceLick.id;
+        practiceBaseKey = order[pass.index - 1].key;
+        selectedBar = selectedNote = loopBars = null;
+        renderMain();
+      }
+      refreshTempo();
+    },
+    onEnd(error) {
+      autoNext = false;
+      resetRun();
+      renderMain();
+      toast(error ?? 'Set complete.');
+    },
+  };
+}
+
+async function startCurrent() {
+  recorder.stopTakePlayback();
+  const plan = makePlan();
+  const options = view === 'practice' ? practiceOptions(plan) : {
+    onEnd(error?: string) { refreshPlayButtons(); if (error) toast(error); },
+  };
+  try {
+    const started = engine.startPlayback(plan, options);
+    refreshPlayButtons();
+    await started;
+    if (engine.isPlaying()) {
+      if (view === 'discover' && !cardListenStart) cardListenStart = Date.now();
+      startPlayheadLoop();
+    }
+  } catch (err) {
+    toast(err instanceof Error ? err.message : 'Audio failed to load.');
+  }
+  refreshPlayButtons();
+}
+
+function refreshAudio() {
+  if (engine.isPlaying()) void startCurrent();
+}
+
+async function togglePlay(): Promise<void> {
+  if (engine.isPlaying()) {
+    stopAllAudio();
+    refreshPlayButtons();
+  } else {
+    if (view === 'practice') resetRun();
+    await startCurrent();
+  }
+}
+
+function refreshPlayButtons(): void {
+  const playing = engine.isPlaying();
+  document.querySelectorAll<HTMLButtonElement>('[data-role="play-btn"]').forEach((btn) => {
+    btn.textContent = playing ? 'Stop' : btn.dataset.idleLabel || 'Play';
+    btn.classList.toggle('primary', !playing);
+  });
+}
+
+/* ---------- Persistent Global Key Roller ---------- */
+
+function retunePractice(tonic: number) {
+  selectedNote = null;
+  practiceLick = transposeLickToTonic(structuredClone(practiceSource), tonic);
+}
+
+function retuneDraft(tonic: number) {
+  draftLick = transposeLickToTonic(structuredClone(draftSource), tonic);
+  writeChordText = writeChords(draftLick.chords, draftLick.key);
+}
+
+function setGlobalTonic(newTonic: number): void {
+  const t = mod12(newTonic);
+  if (t === prefs.homeTonic) return;
+  prefs.homeTonic = t;
+  retunePractice(t);
+  retuneDraft(t);
+  persist();
+  refreshAudio();
+  renderMain();
+  syncRollerVisual();
+}
+
+let rollerTimer = 0;
+let rollerDragging = false;
+
+function buildRoller(): string {
+  const names = Array.from({ length: 12 }, (_, i) => keyName({ tonic: i, minor: false }));
+  const cells = [0, 1, 2]
+    .flatMap(() => names)
+    .map((label, idx) => `<span data-tonic="${idx % 12}" class="${idx % 12 === prefs.homeTonic ? 'on' : ''}">${label}</span>`)
+    .join('');
+  return `<div class="roller-wrap"><span class="roller-label">Key</span><div class="roller"><div class="reel" id="key-reel" role="slider" tabindex="0" aria-label="Shared key" aria-valuemin="0" aria-valuemax="11">${cells}</div></div></div>`;
+}
+
+function syncRollerVisual(): void {
+  const reel = document.getElementById('key-reel');
+  if (!reel) return;
+  const FACE = 48;
+  reel.setAttribute('aria-valuenow', String(prefs.homeTonic));
+  reel.setAttribute('aria-valuetext', keyName({ tonic: prefs.homeTonic, minor: false }));
+  reel.querySelectorAll('span').forEach((s, i) => s.classList.toggle('on', i % 12 === prefs.homeTonic));
+  const targetLeft = (12 + prefs.homeTonic + 0.5) * FACE - reel.clientWidth / 2;
+  if (Math.abs(reel.scrollLeft - targetLeft) > 3) reel.scrollLeft = targetLeft;
+}
+
+function wireRoller(): void {
+  const reel = document.getElementById('key-reel');
+  if (!reel) return;
+  const FACE = 48;
+  syncRollerVisual();
+
+  reel.addEventListener('scroll', () => {
+    const mid = Math.round((reel.scrollLeft + reel.clientWidth / 2) / FACE - 0.5);
+    reel.querySelectorAll('span').forEach((s, i) => s.classList.toggle('on', i === mid));
+    clearTimeout(rollerTimer);
+    rollerTimer = window.setTimeout(() => {
+      if (rollerDragging) return;
+      const tonic = mod12(mid);
+      if (tonic !== prefs.homeTonic) setGlobalTonic(tonic);
+      else syncRollerVisual();
+    }, 130);
+  });
+
+  reel.addEventListener('click', (e) => {
+    const span = (e.target as Element).closest<HTMLElement>('span[data-tonic]');
+    if (span) setGlobalTonic(Number(span.dataset.tonic));
+  });
+
+  let startX = 0;
+  let startScroll = 0;
+  let moved = false;
+  reel.addEventListener('pointerdown', (e) => {
+    if (e.pointerType !== 'mouse') return;
+    rollerDragging = true;
+    moved = false;
+    startX = e.clientX;
+    startScroll = reel.scrollLeft;
+  });
+  window.addEventListener('pointermove', (e) => {
+    if (!rollerDragging) return;
+    if (Math.abs(e.clientX - startX) > 4) moved = true;
+    if (moved) reel.scrollLeft = startScroll - (e.clientX - startX);
+  });
+  window.addEventListener('pointerup', () => {
+    if (!rollerDragging) return;
+    rollerDragging = false;
+    if (moved) reel.dispatchEvent(new Event('scroll'));
+  });
+}
+
+/* ---------- Discover Logic ---------- */
+
+function getDiscoverCards(): { lick: Lick; reason: string }[] {
+  if (discoverFilter === 'repertoire') {
+    const keptIds = Object.values(prefs.progress)
+      .filter((p) => p.shelf === 'repertoire' || p.shelf === 'favourite')
+      .sort((a, b) => Number(b.shelf === 'favourite') - Number(a.shelf === 'favourite') || b.updatedAt - a.updatedAt)
+      .map((p) => p.lickId);
+    const catalog = allCatalog();
+    return keptIds
+      .map((id) => catalog.find((l) => l.id === id))
+      .filter((l): l is Lick => !!l)
+      .map((lick) => ({ lick, reason: 'In your repertoire' }));
+  }
+  // Previously reviewed cards can only reappear by explicit request. Personal
+  // imports live on the shelf, separate from unsolicited recommendations.
+  const catalog = discoverFilter === 'later'
+    ? allCatalog().filter(l => prefs.progress[l.id]?.shelf === 'later')
+    : [...STARTER_REPERTOIRE, ...moreLines];
+  const candidates = catalog.filter(l => !skipped.has(l.id));
+  return rankDiscoverFeed(candidates, prefs.tasteWeights,
+    replayReviewed || discoverFilter === 'later' ? [] : prefs.swipes,
+    discoverFilter === 'later' ? 'for-you' : discoverFilter);
+}
+
+function resetDiscovery(filter: DiscoverFilter) {
+  stopAllAudio();
+  cardHeardSec = 0;
+  discoverFilter = filter;
+  skipped = new Set();
+  replayReviewed = false;
+  undoSwipe = undefined;
+  renderMain();
+}
+
+function writeMoreLines() {
+  // Optional, playable variations, kept in memory until the player saves one.
+  const source = [...STARTER_REPERTOIRE].filter(l => ['fiddle','arpeggio','skip','thirds','sixths','melody','steel'].includes(l.wish.style));
+  const order = rankDiscoverFeed(source, prefs.tasteWeights, [], 'for-you');
+  const stamp = Date.now().toString(36);
+  const next = order.slice(0, 6).map(({lick}, index) => {
+    const l = structuredClone(lick);
+    l.id = 'take-' + stamp + '-' + index;
+    l.title = lick.title + ' · variation';
+    l.touchstone = 'New variation';
+    l.teaches = 'Listen for how the line arrives at the next chord. Save it to edit the phrasing.';
+    l.subtitle = 'A different line over the same changes.';
+    l.custom = true;
+    const blanks = l.chords.map(() => ({seed: Math.floor(Math.random() * 1e9), notes: []}));
+    l.bars = writeBars(l.chords, l.key, l.beats, l.wish, blanks);
+    return l;
+  });
+  moreLines = next;
+  resetDiscovery('for-you');
+}
+
+
+function handleSwipe(lick: Lick, verdict: SwipeVerdict): void {
+  const resume = engine.isPlaying();
+  stopAllAudio();
+  const listened = Math.round(cardHeardSec);
+  cardHeardSec = 0;
+  const previous = { weights: prefs.tasteWeights, swipes: prefs.swipes, progress: prefs.progress[lick.id],
+    custom: prefs.customLicks, filter: discoverFilter, replay: replayReviewed, seen: new Set(skipped) };
+  undoSwipe = () => {
+    const continueListening = engine.isPlaying() || (resume && getDiscoverCards().length === 0);
+    stopAllAudio();
+    cardHeardSec = listened;
+    prefs.tasteWeights = previous.weights;
+    prefs.swipes = previous.swipes;
+    prefs.customLicks = previous.custom;
+    if (previous.progress) prefs.progress[lick.id] = previous.progress;
+    else delete prefs.progress[lick.id];
+    discoverFilter = previous.filter;
+    replayReviewed = previous.replay;
+    skipped = previous.seen;
+    undoSwipe = undefined;
+    persist();
+    renderMain();
+    if (continueListening) void startCurrent();
+  };
+  skipped.add(lick.id);
+
+  prefs.tasteWeights = updateTasteWeights(prefs.tasteWeights, lick.features, verdict, listened);
+  prefs.swipes = [...prefs.swipes.slice(-300), { id: lick.id, verdict, at: Date.now(), listenedSec: listened, features: lick.features }];
+
+  if (verdict === 'like' || verdict === 'favourite' || verdict === 'later') {
+    if (lick.custom && !prefs.customLicks.some(l => l.id === lick.id)) prefs.customLicks = [structuredClone(lick), ...prefs.customLicks];
+    const shelf = verdict === 'favourite' ? 'favourite' : verdict === 'later' ? 'later' : 'repertoire';
+    prefs.progress[lick.id] = prefs.progress[lick.id]
+      ? { ...prefs.progress[lick.id], shelf, updatedAt: Date.now() }
+      : createProgress(lick.id, shelf);
+  } else if (prefs.progress[lick.id]) {
+    prefs.progress[lick.id] = {...prefs.progress[lick.id], shelf:'practice', updatedAt:Date.now()};
+  }
+  persist();
+
+  const label =
+    verdict === 'favourite'
+      ? 'Starred in Repertoire'
+      : verdict === 'like'
+        ? 'Added to Repertoire'
+        : verdict === 'later'
+          ? 'Saved for later'
+          : 'Passed';
+  toast(label);
+  renderMain();
+  if (resume && getDiscoverCards().length) void startCurrent();
+}
+
+function openInPractice(lick: Lick, opts: { ear?: boolean; keyShift?: number } = {}): void {
+  stopAllAudio();
+  undoSwipe = undefined;
+  practiceOriginId = lick.id;
+  practiceBaseKey = lick.key;
+  const targetTonic = opts.keyShift !== undefined ? mod12(lick.key.tonic + opts.keyShift) : prefs.homeTonic;
+  if (opts.keyShift !== undefined) {
+    prefs.homeTonic = targetTonic;
+    retuneDraft(targetTonic);
+    persist();
+    syncRollerVisual();
+  }
+  practiceSource = structuredClone(lick);
+  retunePractice(targetTonic);
+  practiceVoice = selectedVoice();
+  if (lick.custom && !prefs.customLicks.some(l => l.id === lick.id)) {
+    prefs.customLicks.unshift(structuredClone(lick));
+    persist();
+  }
+  if (!prefs.progress[lick.id]) {
+    prefs.progress[lick.id] = createProgress(lick.id, lick.custom ? 'repertoire' : 'practice');
+    persist();
+  }
+  const shiftNow = shortestShift(practiceBaseKey.tonic, prefs.homeTonic);
+  const km = prefs.progress[lick.id].keys.find((k) => k.shift === shiftNow);
+  practiceSpeedPct = ramp ? prefs.rampStart : km?.tempoPct ?? 75;
+  earFirst = opts.ear ?? false;
+  loopBars = null;
+  selectedBar = null;
+  selectedNote = null;
+  view = 'practice';
+  renderShell();
+}
+
+/* ---------- Views ---------- */
+
+function renderShell(): void {
+  activeSheet?.destroy();
+  activeSheet = null;
+  const app = $('#app');
+  app.innerHTML = `
+    <header class="topbar">
+      <div class="brand">
+        <span class="wordmark">Stringwork</span>
+        <nav class="nav-pills" aria-label="Primary">
+          <button data-nav="discover" ${view === 'discover' ? 'aria-current="page"' : ''}>Discover</button>
+          <button data-nav="practice" ${view === 'practice' ? 'aria-current="page"' : ''}>Practice</button>
+          <button data-nav="write" ${view === 'write' ? 'aria-current="page"' : ''}>Write</button>
+        </nav>
+      </div>
+      <div class="top-right">
+        ${buildRoller()}
+        <button class="sound-btn" data-act="open-sound" title="Sound engine & footswitch">
+          <span class="sound-dot"></span>${esc(voiceLabel(prefs.sound.voice))}
+        </button>
+      </div>
+    </header>
+    <main class="stage" id="stage"></main>
+    <dialog class="sheet" id="modal"></dialog>
+  `;
+  wireRoller();
+  renderMain();
+}
+
+function renderMain(): void {
+  activeSheet?.destroy();
+  activeSheet = null;
+  refreshSoundLabel();
+  const stage = $('#stage');
+  if (view === 'discover') renderDiscover(stage);
+  else if (view === 'practice') renderPractice(stage);
+  else renderWrite(stage);
+}
+
+function renderDiscover(stage: HTMLElement): void {
+  const repCount = Object.values(prefs.progress).filter((p) => p.shelf === 'repertoire' || p.shelf === 'favourite').length;
+  const laterCount = Object.values(prefs.progress).filter((p) => p.shelf === 'later').length;
+  const traits = summarizeTaste(prefs.tasteWeights);
+
+  const tabs: [DiscoverFilter, string][] = [
+    ['for-you', 'For You'],
+    ['runs', 'Runs'],
+    ['later', `Later${laterCount ? ` · ${laterCount}` : ''}`],
+    ['repertoire', `Repertoire${repCount ? ` · ${repCount}` : ''}`],
+    ['fiddle', 'Fiddle'],
+    ['solos', 'Solos'],
+    ['speed', 'Speed'],
+  ];
+
+  const feed = getDiscoverCards();
+
+  if (discoverFilter === 'repertoire') {
+    stage.innerHTML = `
+      <div class="filter-strip">
+        <div class="filter-tabs">${tabs.map(([id, label]) => `<button data-filter="${id}" aria-pressed="${discoverFilter === id}">${label}</button>`).join('')}</div>
+      </div>
+      ${
+        feed.length
+          ? `<div class="shelf-grid">${feed
+              .map(({ lick }) => {
+                const prog = prefs.progress[lick.id];
+                const mastered = isFullyMastered(prog);
+                const star = prog?.shelf === 'favourite' ? '★ ' : '';
+                const certs = prog ? prog.keys.slice(0, 3).filter((k) => k.cleanAtTarget).length : 0;
+                return `<button class="shelf-item" data-open-lick="${esc(lick.id)}">
+                  <strong>${star}${esc(lick.title)}</strong>
+                  <span>${esc(lick.touchstone)}</span>
+                  <span>${mastered ? 'Learned in 3 keys' : `${certs}/3 keys clean`} · ${lick.chords.length} bars</span>
+                </button>`;
+              })
+              .join('')}</div>`
+          : `<div class="discover-card"><h2 class="card-title">Your repertoire starts here</h2><p class="card-sub">Swipe right or tap Keep on any card in Discover to build a repertoire tailored to your hands.</p><div><button class="primary" data-filter="for-you">Back to Discover</button></div></div>`
+      }
+    `;
+    return;
+  }
+
+  const top = feed[0];
+  const strip = `<div class="filter-strip">
+    <div class="filter-tabs">${tabs.map(([id, label]) => `<button data-filter="${id}" aria-pressed="${discoverFilter === id}">${label}</button>`).join('')}</div>
+    ${undoSwipe ? '<button class="ghost undo" data-act="undo-swipe">↶ Undo</button>' : ''}
+    </div>`;
+  if (!top) {
+    const later = discoverFilter === 'later';
+    stage.innerHTML = strip + `<div class="discover-card done-card">
+      <h2 class="card-title">${later ? 'Nothing waiting for another listen' : 'You’ve reached the end of this set'}</h2>
+      <p class="card-sub">${later ? 'Choose Unsure on a line to come back to it here.' : repCount ? 'Your saved lines are ready in Repertoire.' : 'Try another set or write a line over your own chords.'}</p>
+      <div class="deck-group">
+        ${later || discoverFilter !== 'for-you' ? '<button data-filter="for-you">For You</button>' : ''}
+        ${discoverFilter === 'for-you' ? '<button class="primary" data-act="more-lines">Write six variations</button>' : ''}
+        ${!later ? '<button data-act="review-again">Listen again</button>' : ''}
+        ${repCount ? '<button data-filter="repertoire">Open Repertoire</button>' : ''}
+      </div>
+    </div>`;
+    return;
+  }
+
+  const cardLick = transposeLickToTonic(top.lick, prefs.homeTonic);
+  const effectiveBpm = Math.round((cardLick.tempo * cardSpeedPct) / 100);
+
+  stage.innerHTML = `
+    ${strip}
+
+    <div class="card-stack">
+      <article class="discover-card" id="swipe-card">
+        <span class="swipe-badge keep" id="badge-keep">Keep</span>
+        <span class="swipe-badge pass" id="badge-pass">Pass</span>
+
+        <div class="card-meta">
+          <div>
+            <div class="card-kicker">${esc(top.lick.touchstone)} · ${cardLick.beats}/4 · ${effectiveBpm} BPM</div>
+            <h1 class="card-title">${esc(top.lick.title)}</h1>
+
+          </div>
+          <button class="ghost" data-act="open-card-practice">Practice →</button>
+        </div>
+
+        <div class="card-description">${esc(top.lick.teaches)}</div>
+
+        <div class="tab-box"><div class="tab-scroll" id="discover-tab"></div></div>
+
+        <div class="card-controls">
+          <div class="card-play-group">
+            <button class="primary play-big" data-role="play-btn" data-idle-label="Play" data-act="play">${engine.isPlaying() ? 'Stop' : 'Play'}</button>
+            <button data-act="card-speed" aria-pressed="${cardSpeedPct < 100}">${cardSpeedPct}%</button>
+            <button data-act="card-backing" aria-pressed="${cardBacking}">Chords</button>
+          </div>
+          <span class="card-reason">${feed.length === 1 ? 'Last in this set' : feed.length + ' left'}</span>
+        </div>
+
+
+      </article>
+
+      <div class="swipe-bar">
+        <button class="clay" data-swipe="pass">Pass</button>
+        <button data-swipe="later">Unsure</button>
+        <button data-swipe="favourite">★ Favourite</button>
+        <button class="sage" data-swipe="like">Keep</button>
+      </div>
+      <p class="swipe-hint">${prefs.swipes.length ? esc(top.reason || (traits.length ? 'More ' + traits.slice(0,2).join(' · ') : '')) : 'Swipe left to pass or right to keep. While playing, the next line starts on its own.'}</p>
+    </div>
+  `;
+
+  activeSheet = new TabSheet($('#discover-tab', stage));
+  activeSheet.update({
+    bars: cardLick.bars,
+    spans: spansOf(cardLick.chords, cardLick.beats),
+    key: cardLick.key,
+    beats: cardLick.beats,
+    selectedBar: null,
+    selectedNote: null,
+    loop: null,
+    interactive: false,
+    compact: true,
+  });
+
+  wireCardSwipe(top.lick);
+}
+
+function wireCardSwipe(lick: Lick): void {
+  const card = document.getElementById('swipe-card');
+  if (!card) return;
+  const keepBadge = document.getElementById('badge-keep')!;
+  const passBadge = document.getElementById('badge-pass')!;
+
+  let start: {x:number; y:number; id:number} | undefined;
+  let dx = 0;
+  const clear = () => {
+    start = undefined;
+    dx = 0;
+    card.classList.remove('dragging','swiping-right','swiping-left');
+    keepBadge.style.opacity = passBadge.style.opacity = '0';
+    card.style.transform = '';
+  };
+  card.addEventListener('pointerdown', e => {
+    if (!e.isPrimary || e.button !== 0 || (e.target as Element).closest('button')) return;
+    start = {x:e.clientX,y:e.clientY,id:e.pointerId};
+    card.setPointerCapture(e.pointerId);
+    card.classList.add('dragging');
+  });
+  card.addEventListener('pointermove', e => {
+    if (!start || e.pointerId !== start.id) return;
+    const mx = e.clientX - start.x;
+    const my = e.clientY - start.y;
+    if (!dx && Math.abs(my) > Math.abs(mx) && Math.abs(my) > 9) return clear();
+    if (!dx && Math.abs(mx) < 10) return;
+    dx = mx;
+    card.style.transform = `translateX(${dx * .68}px) rotate(${dx*.012}deg)`;
+    card.classList.toggle('swiping-right',dx>24);
+    card.classList.toggle('swiping-left',dx< -24);
+    keepBadge.style.opacity = String(Math.min(1,Math.max(0,dx/80)));
+    passBadge.style.opacity = String(Math.min(1,Math.max(0,-dx/80)));
+  });
+  card.addEventListener('pointercancel',clear);
+  card.addEventListener('lostpointercapture',clear);
+  card.addEventListener('pointerup', e => {
+    if (!start || e.pointerId !== start.id) return;
+    const intent = dx;
+    clear();
+    if (Math.abs(intent) >= Math.min(95, card.clientWidth * .2)) handleSwipe(lick, intent > 0 ? 'like' : 'pass');
+  });
+}
+
+function renderPractice(stage: HTMLElement): void {
+  const prog = prefs.progress[practiceOriginId] ?? createProgress(practiceOriginId, 'repertoire');
+  const currentShift = shortestShift(practiceBaseKey.tonic, prefs.homeTonic);
+  const mastered = isFullyMastered(prog);
+  const list = practiceList();
+  const take = recorder.getLastTake();
+
+  const masteryChips = MASTERY_SHIFTS.map((shift) => {
+    const km = prog.keys.find((k) => k.shift === shift);
+    const label = keyName(transposeKey(practiceBaseKey, shift));
+    const isNow = shift === currentShift;
+    const isCert = !!km?.cleanAtTarget;
+    return `<button class="key-chip${isNow ? ' active' : ''}${isCert ? ' certified' : ''}" data-practice-shift="${shift}" title="Practice in ${label}">${label}${isCert ? ' ✓' : km && km.streak > 0 ? ` · ${km.streak}/3` : ''}</button>`;
+  }).join('');
+
+  let contextHtml = '';
+  if (selectedNote && selectedBar !== null) {
+    const chord = spanAt(spansOf(practiceLick.chords, practiceLick.beats), selectedNote.at).chord;
+    const desc = selectedNote.spots
+      .map((sp) => `<strong>${noteName(pitch(sp), practiceLick.key)}</strong> ${noteRole(pitch(sp), chord)}`)
+      .join(' + ');
+    contextHtml = `
+      <div class="context-bar">
+        <span>${desc}</span>
+        <div class="context-actions">
+          <button data-note-edit="down">Lower</button>
+          <button data-note-edit="up">Higher</button>
+          <button data-note-edit="str-down">Lower string</button>
+          <button data-note-edit="str-up">Higher string</button>
+          <button data-note-edit="art">${selectedNote.how ? `Artic: ${selectedNote.how}` : 'Hammer / Slide'}</button>
+          <button data-note-edit="longer">Longer</button>
+          <button data-note-edit="shorter">Shorter</button>
+          <button class="clay" data-note-edit="remove">Remove</button>
+        </div>
+      </div>`;
+  } else if (selectedBar !== null) {
+    const b = practiceLick.bars[selectedBar];
+    const inLoop = loopBars && loopBars[0] <= selectedBar && loopBars[1] > selectedBar;
+    contextHtml = `
+      <div class="context-bar">
+        <span><strong>Bar ${selectedBar + 1}</strong> · tap another bar to extend loop, or reshape just this bar.</span>
+        <div class="context-actions">
+          <button data-bar-edit="loop">${inLoop ? 'Clear loop' : loopBars ? 'Loop to here' : 'Loop bar'}</button>
+          <button data-bar-edit="rewrite">New variation</button>
+          <button data-bar-edit="hold">${b.kept ? 'Unlock bar' : 'Hold bar'}</button>
+          <button class="ghost" data-bar-edit="clear-sel">Done</button>
+        </div>
+      </div>`;
+  }
+
+  const routineHtml = activeRoutine
+    ? (() => {
+        const st = activeRoutine.routine.steps[activeRoutine.stepIndex];
+        return `<div class="routine-banner">
+          <div><strong>Step ${activeRoutine.stepIndex + 1}/${activeRoutine.routine.steps.length}: ${esc(st.label)}</strong> · ${st.minutes} min — <span style="color:var(--ink-soft)">${esc(st.note)}</span></div>
+          <div class="deck-group">
+            <button data-act="routine-next">${activeRoutine.stepIndex + 1 < activeRoutine.routine.steps.length ? 'Next step →' : 'Finish session'}</button>
+            <button class="ghost" data-act="routine-stop">End</button>
+          </div>
+        </div>`;
+      })()
+    : '';
+
+  const recHtml =
+    take || recorder.isRecording()
+      ? `<div class="rec-strip">
+          ${
+            recorder.isRecording()
+              ? `<span style="color:var(--clay);font-weight:600">● Recording acoustic mic… play the phrase, then tap Stop</span>
+                 <button class="clay" data-act="record">Stop recording</button>`
+              : `<div class="wave-bars">${take!.peaks.map((p) => `<i style="height:${Math.max(12, Math.round(p * 100))}%"></i>`).join('')}</div>
+                 <div class="deck-group">
+                   <button data-act="compare-orig" aria-pressed="${compareStage === 'original'}">Original</button>
+                   <button data-act="compare-mine" aria-pressed="${compareStage === 'mine'}">Mine (${take!.durationSec.toFixed(1)}s)</button>
+                   <button class="primary" data-act="compare-b2b">Back-to-Back</button>
+                   <button class="ghost" data-act="clear-take">Clear</button>
+                 </div>`
+          }
+        </div>`
+      : '';
+
+  stage.innerHTML = `
+    ${routineHtml}
+    <div class="practice-header">
+      <div class="practice-title-wrap">
+        <h1 class="practice-title">${esc(practiceLick.title)}</h1>
+        <span class="practice-sub">${esc(practiceLick.teaches)}</span>
+      </div>
+      <div class="mastery-strip">
+        <span class="roller-label">${mastered ? 'Learned' : '3-Key Goal'}</span>
+        ${masteryChips}
+        <button class="ghost" data-act="open-repertoire">Switch</button>
+        <button class="next-piece" aria-label="Next lick" data-act="next-piece" ${list.length < 2 ? 'disabled' : ''}>Next →</button>
+      </div>
+    </div>
+
+    <div class="tab-box">
+      <div class="tab-scroll" id="practice-tab"></div>
+      ${
+        earFirst
+          ? `<div class="ear-veil" data-act="reveal-ear">
+              <h3>Listen first</h3>
+              <p>Hear the line over ${esc(writeChords(practiceLick.chords.slice(0, 4), practiceLick.key))} and find the shape by ear on your neck. Tap anywhere to reveal the tab.</p>
+              <button class="primary" data-act="reveal-ear">Reveal Guitar Tab</button>
+            </div>`
+          : ''
+      }
+    </div>
+
+    ${contextHtml}
+    ${recHtml}
+
+    <section class="practice-deck">
+      ${ramp || autoNext || practiceMode === 'turns' ? `<div class="pass-status">
+        <span>${ramp ? 'Start at ' + prefs.rampStart + '% · +5% per ' + (practiceMode === 'turns' ? 'pair' : 'loop') + ' up to 100%' : autoNext ? 'Three plays per piece' : 'Take turns'}</span>
+        <strong data-pass aria-live="polite"></strong></div>` : ''}
+      <div class="deck-row">
+        <div class="deck-group">
+          <button class="primary play-big" data-role="play-btn" data-idle-label="Play" data-act="play">${engine.isPlaying() ? 'Stop' : 'Play'}</button>
+          <div class="stepper" role="group" aria-label="Tempo">
+            <button data-speed="-5" aria-label="Slower">−</button>
+            <output data-tempo></output>
+            <button data-speed="5" aria-label="Faster">+</button>
+          </div>
+          <button data-act="ramp" aria-pressed="${ramp}" title="Start slowly and add five percentage points each repetition">${ramp ? 'Ramp +5%' : 'Start slow'}</button>
+          <button data-act="toggle-ear" aria-pressed="${earFirst}">Ear-first</button>
+          ${loopBars ? `<button data-act="clear-loop" aria-pressed="true">Loop ${loopBars[0] + 1}–${loopBars[1]} ×</button>` : ''}
+        </div>
+
+        <div class="deck-group">
+          <button class="clay" data-act="rep-miss" title="Drop tempo 6% (Shortcut: X)">Miss</button>
+          <button class="sage" data-act="rep-clean" title="Raise tempo & build 3-key mastery (Shortcut: C)">Clean +</button>
+        </div>
+      </div>
+
+      <div class="deck-row">
+        <div class="seg" role="group" aria-label="Playback mix">
+          <button data-mode="both" aria-pressed="${practiceMode === 'both'}">Line + Chords</button>
+          <button data-mode="turns" aria-pressed="${practiceMode === 'turns'}">Take Turns</button>
+          <button data-mode="lead" aria-pressed="${practiceMode === 'lead'}">Line Only</button>
+          <button data-mode="chords" aria-pressed="${practiceMode === 'chords'}">Chords Only</button>
+        </div>
+        <div class="deck-group">
+          <button data-act="record" aria-pressed="${recorder.isRecording()}">${recorder.isRecording() ? 'Stop Rec' : 'Record Me'}</button>
+          <button data-act="start-smart-session">Finger Session</button>
+        </div>
+      </div>
+    </section>
+  `;
+
+  refreshTempo();
+  activeSheet = new TabSheet($('#practice-tab', stage), {
+    onBar: (barIdx) => {
+      selectedNote = null;
+      selectedBar = selectedBar === barIdx ? null : barIdx;
+      renderMain();
+    },
+    onNote: (note, barIdx) => {
+      selectedBar = barIdx;
+      selectedNote = selectedNote === note ? null : note;
+      if (selectedNote && !engine.isPlaying()) {
+        void engine.previewNote(selectedNote, practiceVoice).catch(e => toast(e.message));
+      }
+      renderMain();
+    },
+  });
+
+  activeSheet.update({
+    bars: practiceLick.bars,
+    spans: spansOf(practiceLick.chords, practiceLick.beats),
+    key: practiceLick.key,
+    beats: practiceLick.beats,
+    selectedBar,
+    selectedNote,
+    loop: loopBars,
+    interactive: true,
+  });
+}
+
+function renderWrite(stage: HTMLElement): void {
+  const styles: [LineStyle, string][] = [
+    ['mix', 'Mix'],
+    ['sixths', 'Sixths'],
+    ['thirds', 'Thirds'],
+    ['steel', 'Steel moves'],
+    ['open', 'Open strings'],
+    ['fiddle', 'Fiddle on guitar'],
+    ['melody', 'Melody'],
+    ['arpeggio', 'Arpeggios'],
+    ['scale', 'Scales'],
+    ['skip', 'String skips'],
+    ['chromatic', 'Chromatic speed'],
+  ];
+
+  const examples = [
+    'something sparse in thirds over G D Em C',
+    'Bryan Sutton fiddle line over A D E A',
+    'Blake Mills open strings over A E/G# F#m7 D',
+    '20 minute routine: ear first then sixths in three keys',
+  ];
+
+  stage.innerHTML = `
+    <section class="write-panel">
+      <div>
+        <div class="deck-row">
+          <label class="field-label" for="plain-prompt">Describe a line or a routine</label>
+          <button data-act="bring-line">Bring a line · Tab, MIDI or audio</button>
+        </div>
+        <div class="prompt-row">
+          <input id="plain-prompt" class="text-input" value="${esc(writePromptText)}" placeholder="e.g. something sparse in thirds over G D Em C" />
+          <button class="primary" data-act="run-prompt">Write it</button>
+        </div>
+        <div class="chip-row" style="margin-top:8px">
+          ${examples.map((ex) => `<button class="ghost" data-example="${esc(ex)}">${esc(ex)}</button>`).join('')}
+        </div>
+      </div>
+
+      <div>
+        <label class="field-label" for="chord-box">Or type a song’s chords (letters or Nashville numbers: 1 5 6m 4)</label>
+        <div class="prompt-row">
+          <input id="chord-box" class="text-input chord-input" value="${esc(writeChordText)}" autocomplete="off" spellcheck="false" />
+          <button data-act="apply-chords">Generate</button>
+        </div>
+      </div>
+
+      <div class="chip-row">
+        ${styles.map(([id, label]) => `<button data-wstyle="${id}" aria-pressed="${writeStyle === id}">${label}</button>`).join('')}
+      </div>
+
+      <div class="deck-row">
+        <div class="deck-group">
+          <div class="seg">
+            <button data-wbusy="1" aria-pressed="${writeBusy === 1}">Sparse</button>
+            <button data-wbusy="2" aria-pressed="${writeBusy === 2}">Medium</button>
+            <button data-wbusy="3" aria-pressed="${writeBusy === 3}">Flowing</button>
+          </div>
+          <button data-act="toggle-wbeats">${writeBeats}/4</button>
+          <button data-act="toggle-wacoustic" aria-pressed="${writeAcoustic}">${writeAcoustic ? 'Acoustic (no bends)' : 'Electric'}</button>
+        </div>
+        <button data-act="new-variation">New variation</button>
+      </div>
+    </section>
+
+    <div class="discover-card">
+      <div class="card-meta">
+        <div>
+          <div class="card-kicker">${esc(draftLick.touchstone)} · Key of ${esc(keyName(draftLick.key))} · ${draftLick.beats}/4</div>
+          <h2 class="card-title">${esc(draftLick.title)}</h2>
+        </div>
+        <div class="deck-group">
+          <button class="primary" data-role="play-btn" data-idle-label="Play" data-act="play">${engine.isPlaying() ? 'Stop' : 'Play'}</button>
+          <button class="sage" data-act="save-draft">Save to Repertoire</button>
+          <button data-act="practice-draft">Practice →</button>
+        </div>
+      </div>
+      <div class="tab-box"><div class="tab-scroll" id="write-tab"></div></div>
+    </div>
+  `;
+
+  activeSheet = new TabSheet($('#write-tab', stage));
+  activeSheet.update({
+    bars: draftLick.bars,
+    spans: spansOf(draftLick.chords, draftLick.beats),
+    key: draftLick.key,
+    beats: draftLick.beats,
+    selectedBar: null,
+    selectedNote: null,
+    loop: null,
+    interactive: false,
+  });
+}
+
+function regenerateDraft(): void {
+  const curKey = { tonic: prefs.homeTonic, minor: false };
+  const parsed = readChords(writeChordText, curKey);
+  if (parsed.bad.length || !parsed.bars.length) {
+    toast(parsed.bad.length ? `Could not read chord "${parsed.bad[0]}".` : 'Enter at least one chord.');
+    return;
+  }
+  const bars = parsed.bars.slice(0, 16);
+  const key = /[A-Ga-g]/.test(writeChordText) ? guessKey(bars) : curKey;
+  if (key.tonic !== prefs.homeTonic) {
+    prefs.homeTonic = key.tonic;
+    retunePractice(key.tonic);
+    persist();
+    syncRollerVisual();
+  }
+  const wish = { style: writeStyle, busy: writeBusy, where: 'middle' as const, acoustic: writeAcoustic, room: false };
+  const seed = Math.floor(Math.random() * 1e9);
+  const written = writeBars(
+    bars,
+    key,
+    writeBeats,
+    wish,
+    bars.map((_, i) => ({ seed: seed + i * 3137, notes: [] })),
+  );
+  draftLick = {
+    id: `custom-${Date.now().toString(36)}`,
+    title: `${writeStyle === 'mix' ? 'Acoustic Line' : writeStyle[0].toUpperCase() + writeStyle.slice(1)} over ${writeChords(bars.slice(0, 4), key)}`,
+    subtitle: 'Generated over your chord changes',
+    touchstone: writeStyle === 'fiddle' ? 'Fiddle on guitar' : 'Custom acoustic',
+    teaches: 'Open in Practice to loop bars, slow down, or tweak individual notes.',
+    length: bars.length >= 8 ? 'solo' : bars.length >= 5 ? 'long' : 'short',
+    defaultVoice: writeStyle === 'fiddle' ? 'violin' : 'steel',
+    key,
+    beats: writeBeats,
+    tempo: writeStyle === 'chromatic' ? 104 : writeStyle === 'fiddle' ? 92 : writeBusy === 1 ? 70 : 78,
+    chords: bars,
+    bars: written,
+    wish,
+    skills: [writeStyle, 'Voice leading'],
+    features: [`skill:${writeStyle}`, 'voice:guitar'],
+    custom: true,
+    createdAt: Date.now(),
+  };
+  draftSource = draftLick;
+  refreshAudio();
+  renderMain();
+}
+
+/* ---------- Modals: Sound Audition & Engine, Repertoire Picker ---------- */
+
+function openSoundModal(): void {
+  const modal = $<HTMLDialogElement>('#modal');
+  const s = prefs.sound;
+  const f = prefs.footswitch;
+  const liveVoices = engine.getStudioBridgeVoices();
+  const bridgeStatus = !s.studioEndpoint
+    ? 'Optional. Connect a Mac with a saved instrument to render studio takes.'
+    : liveVoices.length
+      ? `Connected · ${liveVoices.join(', ')}. Each tempo and key needs its own take.`
+      : 'Bridge offline. Only previously saved studio takes are available.';
+
+  modal.innerHTML = `
+    <div class="sheet-head">
+      <h2>Sound &amp; Controls</h2>
+      <button class="ghost" data-act="close-modal">Done</button>
+    </div>
+
+    <div class="sheet-section" style="border-top:0;margin-top:0;padding-top:0">
+      <h3>Practice voice</h3>
+      <button class="voice-option" data-set-voice="picked" aria-pressed="${s.voice === 'picked'}">
+        <span><strong>Picked nylon</strong><small>Individual pick attacks on each string</small></span>
+        <span>${s.voice === 'picked' ? 'Active' : 'Use'}</span>
+      </button>
+      <button class="voice-option" data-set-voice="electric" aria-pressed="${s.voice === 'electric'}">
+        <span><strong>Clean electric</strong><small>Gretsch Anniversary · alternate pick attacks</small></span>
+        <span>${s.voice === 'electric' ? 'Active' : 'Use'}</span>
+      </button>
+      <button class="voice-option" data-set-voice="fingerstyle" aria-pressed="${s.voice === 'fingerstyle'}">
+        <span><strong>Fingerstyle nylon</strong><small>Meta nylon guitar · recorded on each string</small></span>
+        <span>${s.voice === 'fingerstyle' ? 'Active' : 'Use'}</span>
+      </button>
+      ${localApp && s.studioEndpoint ? (['guitar','violin'] as const)
+        .filter(name => liveVoices.includes(name) || !liveVoices.length)
+        .map(name => {
+          const id = name === 'guitar' ? 'studio' : 'violin';
+          return `<button class="voice-option" data-set-voice="${id}" aria-pressed="${s.voice === id}">
+            <span><strong>${voiceLabel(id)}</strong><small>Rendered on your Mac</small></span>
+            <span>${s.voice === id ? 'Active' : 'Use'}</span>
+          </button>`;
+        }).join('') : ''}
+      <label class="field-label" for="backing-vol">Chord backing level (${Math.round(s.backingLevel * 100)}%)</label>
+      <input id="backing-vol" type="range" min="0" max="0.7" step="0.05" value="${s.backingLevel}" />
+    </div>
+    ${localApp ? `<details class="sheet-section studio-controls" ${s.studioEndpoint ? 'open' : ''}>
+      <summary>Mac studio</summary>
+      <p style="margin:0;font-size:13.5px;color:var(--ink-soft)">${esc(bridgeStatus)}</p>
+      <div class="prompt-row">
+        <input id="bridge-url" class="text-input" placeholder="http://your-mac.local:8787" value="${esc(s.studioEndpoint)}" />
+        <button data-act="test-bridge">Connect</button>
+      </div>
+      <div class="deck-group">
+        <button data-act="sync-offline-cache" ${liveVoices.length ? '' : 'disabled'}>Save full-speed takes with chords</button>
+      </div>
+    </details>` : ''}
+
+    <div class="sheet-section">
+      <h3>Bluetooth Footswitch &amp; Keyboard</h3>
+      <div class="kbd-list">
+        <div><kbd>${esc(f.play)}</kbd> / <kbd>Space</kbd> Play / Stop</div>
+        <div><kbd>→</kbd> Next piece</div>
+        <div><kbd>${esc(f.slower)}</kbd> Slower 5%</div>
+        <div><kbd>${esc(f.clean.toUpperCase())}</kbd> Clean rep (+tempo)</div>
+        <div><kbd>${esc(f.miss.toUpperCase())}</kbd> Missed rep (−tempo)</div>
+        <div><kbd>${esc(f.loop.toUpperCase())}</kbd> Loop bar</div>
+        <div><kbd>${esc(f.record.toUpperCase())}</kbd> Record acoustic mic</div>
+        <div><kbd>${esc(f.earToggle.toUpperCase())}</kbd> Toggle Ear-first</div>
+        <div><kbd>−</kbd> <kbd>+</kbd> Transpose key</div>
+      </div>
+    </div>
+
+    <div class="sheet-section">
+      <h3>Private Device Backup</h3>
+      <p style="margin:0;font-size:13.5px;color:var(--ink-soft)">Likes, taste weights, and 3-key progress live strictly on this device — never in GitHub. Export or import JSON to mirror between iPad and iPhone.</p>
+      <div class="deck-group">
+        <button data-act="export-backup">Export Private Backup</button>
+        <button data-act="import-backup">Import Backup</button>
+      </div>
+    </div>
+  `;
+  if (!modal.open) modal.showModal();
+}
+
+function openRepertoireModal(): void {
+  const modal = $<HTMLDialogElement>('#modal');
+  const list = practiceList();
+  const other = allCatalog().filter(l => !list.some(p => p.id === l.id));
+
+  modal.innerHTML = `
+    <div class="sheet-head">
+      <h2>Choose a piece</h2>
+      <button class="ghost" data-act="close-modal">Done</button>
+    </div>
+    <button class="voice-option set-option" data-act="bring-line">
+      <span><strong>Bring a line</strong><small>My tab, notes, MIDI or solo recording</small></span><span>＋</span>
+    </button>
+    <button class="voice-option set-option" data-act="play-set" aria-pressed="${autoNext}" ${list.length < 2 ? 'disabled' : ''}>
+      <span><strong>${autoNext ? 'Stop hands-free set' : 'Play hands-free from here'}</strong><small>Three repetitions each · ${list.length} pieces · one trip through the list</small></span>
+      <span>${autoNext ? 'Stop' : 'Play'}</span>
+    </button>
+    <div style="display:flex;flex-direction:column;gap:8px">
+      ${[...list, ...other]
+        .map((l) => {
+          const p = prefs.progress[l.id];
+          const certs = p ? p.keys.slice(0, 3).filter((k) => k.cleanAtTarget).length : 0;
+          return `<button class="voice-option" data-pick-practice="${esc(l.id)}">
+            <span><strong>${p?.shelf === 'favourite' ? '★ ' : ''}${esc(l.title)}</strong><small>${esc(l.touchstone)} · ${certs}/3 keys clean</small></span>
+            <span>Open</span>
+          </button>`;
+        })
+        .join('')}
+    </div>
+  `;
+  modal.showModal();
+}
+
+function startSmartFingerSession(): void {
+  const routine = interpretPlainRequest(
+    '20 minute practice routine: arpeggio warm-up, sixths and thirds through changes, three keys, and ear check',
+    { tonic: prefs.homeTonic, minor: false },
+  ).routine!;
+  activeRoutine = { routine, stepIndex: 0 };
+  applyRoutineStep();
+}
+
+function applyRoutineStep(): void {
+  if (!activeRoutine) return;
+  const st = activeRoutine.routine.steps[activeRoutine.stepIndex];
+  if (st.kind === 'discover') {
+    view = 'discover';
+    activeRoutine = null;
+    toast('Routine complete — swipe a fresh idea in Discover.');
+    renderShell();
+    return;
+  }
+  if (st.kind === 'fingers' && st.style) {
+    const res = interpretPlainRequest(`${st.style} over A E F#m D`, { tonic: prefs.homeTonic, minor: false });
+    if (res.lick) openInPractice(res.lick, { ear: st.earFirst });
+  } else if (st.kind === 'transpose') {
+    setGlobalTonic(prefs.homeTonic + (st.keyShift ?? 5));
+    renderMain();
+  } else if (st.kind === 'ear') {
+    earFirst = true;
+    practiceSpeedPct = st.tempoPct ?? 70;
+    renderMain();
+  } else {
+    renderMain();
+  }
+}
+
+/* ---------- Global Event Delegation ---------- */
+
+document.addEventListener('click', async (e) => {
+  const target = (e.target as Element).closest<HTMLElement>(
+    '[data-nav],[data-filter],[data-swipe],[data-act],[data-open-lick],[data-practice-shift],[data-speed],[data-mode],[data-note-edit],[data-bar-edit],[data-wstyle],[data-wbusy],[data-example],[data-set-voice],[data-pick-practice]',
+  );
+  if (!target) {
+    const modal = document.getElementById('modal') as HTMLDialogElement | null;
+    if (modal && e.target === modal) modal.close();
+    return;
+  }
+
+  if (target.dataset.nav) {
+    stopAllAudio();
+    autoNext = false;
+    undoSwipe = undefined;
+    view = target.dataset.nav as View;
+    renderShell();
+    return;
+  }
+
+  if (target.dataset.filter) {
+    resetDiscovery(target.dataset.filter as DiscoverFilter);
+    return;
+  }
+
+  if (target.dataset.swipe) {
+    const top = getDiscoverCards()[0];
+    if (top) handleSwipe(top.lick, target.dataset.swipe as SwipeVerdict);
+    return;
+  }
+
+  if (target.dataset.openLick) {
+    const found = allCatalog().find((l) => l.id === target.dataset.openLick);
+    if (found) openInPractice(found);
+    return;
+  }
+
+  if (target.dataset.pickPractice) {
+    autoNext = false;
+    const found = allCatalog().find((l) => l.id === target.dataset.pickPractice);
+    ($<HTMLDialogElement>('#modal')).close();
+    if (found) openInPractice(found);
+    return;
+  }
+
+  if (target.dataset.practiceShift !== undefined) {
+    const shift = Number(target.dataset.practiceShift);
+    const nextTonic = mod12(practiceBaseKey.tonic + shift);
+    const prog = prefs.progress[practiceOriginId];
+    const km = prog?.keys.find((k) => k.shift === shift);
+    if (km && !ramp) practiceSpeedPct = km.tempoPct;
+    setGlobalTonic(nextTonic);
+    return;
+  }
+
+  if (target.dataset.speed) {
+    practiceSpeedPct = Math.max(25, Math.min(ramp ? 95 : 130, practiceSpeedPct + Number(target.dataset.speed)));
+    if (ramp && !engine.isPlaying()) {
+      prefs.rampStart = practiceSpeedPct;
+      persist();
+    }
+    refreshAudio();
+    renderMain();
+    return;
+  }
+
+  if (target.dataset.mode) {
+    practiceMode = target.dataset.mode as PlayMode;
+    refreshAudio();
+    renderMain();
+    return;
+  }
+
+  if (target.dataset.noteEdit && selectedNote && selectedBar !== null) {
+    const bar = practiceLick.bars[selectedBar];
+    const idx = bar.notes.indexOf(selectedNote);
+    const chord = spanAt(spansOf(practiceLick.chords, practiceLick.beats), selectedNote.at).chord;
+    const op = target.dataset.noteEdit;
+    let updated: NoteEvent | null = selectedNote;
+    if (op === 'up') updated = nudgeNote(selectedNote, 1, chord, practiceLick.key, practiceLick.wish.acoustic);
+    else if (op === 'down') updated = nudgeNote(selectedNote, -1, chord, practiceLick.key, practiceLick.wish.acoustic);
+    else if (op === 'str-up') updated = shiftNoteStrings(selectedNote, 1, practiceLick.wish.acoustic);
+    else if (op === 'str-down') updated = shiftNoteStrings(selectedNote, -1, practiceLick.wish.acoustic);
+    else if (op === 'art') {
+      const cycle = [undefined, 'hammer', 'pull', 'slide'] as const;
+      const nextArt = cycle[(cycle.indexOf(selectedNote.how as (typeof cycle)[number]) + 1) % cycle.length];
+      updated = { ...selectedNote, how: nextArt };
+    } else if (op === 'longer') {
+      updated = { ...selectedNote, d: Math.min((selectedBar + 1) * practiceLick.beats - selectedNote.at, selectedNote.d + 0.5) };
+    } else if (op === 'shorter') {
+      updated = { ...selectedNote, d: Math.max(0.5, selectedNote.d - 0.5) };
+    } else if (op === 'remove') {
+      updated = null;
+    }
+
+    if (updated === null) {
+      bar.notes.splice(idx, 1);
+      selectedNote = null;
+    } else {
+      bar.notes[idx] = updated;
+      selectedNote = updated;
+      if (!engine.isPlaying()) void engine.previewNote(updated, practiceVoice).catch(e => toast(e.message));
+    }
+    bar.kept = true;
+    savePracticeEdit();
+    refreshAudio();
+    renderMain();
+    return;
+  }
+
+  if (target.dataset.barEdit && selectedBar !== null) {
+    const op = target.dataset.barEdit;
+    if (op === 'loop') {
+      autoNext = false;
+      if (loopBars && loopBars[0] <= selectedBar && loopBars[1] > selectedBar) loopBars = null;
+      else if (loopBars) loopBars = [Math.min(loopBars[0], selectedBar), Math.max(loopBars[1], selectedBar + 1)];
+      else loopBars = [selectedBar, selectedBar + 1];
+      refreshAudio();
+    } else if (op === 'rewrite') {
+      practiceLick.bars[selectedBar] = { seed: Math.floor(Math.random() * 1e9), notes: [] };
+      practiceLick.bars = writeBars(
+        practiceLick.chords,
+        practiceLick.key,
+        practiceLick.beats,
+        practiceLick.wish,
+        practiceLick.bars,
+        [selectedBar],
+      );
+      savePracticeEdit();
+      refreshAudio();
+    } else if (op === 'hold') {
+      practiceLick.bars[selectedBar].kept = !practiceLick.bars[selectedBar].kept;
+      savePracticeEdit();
+    } else if (op === 'clear-sel') {
+      selectedBar = null;
+    }
+    renderMain();
+    return;
+  }
+
+  if (target.dataset.wstyle) {
+    writeStyle = target.dataset.wstyle as LineStyle;
+    regenerateDraft();
+    return;
+  }
+  if (target.dataset.wbusy) {
+    writeBusy = Number(target.dataset.wbusy) as 1 | 2 | 3;
+    regenerateDraft();
+    return;
+  }
+  if (target.dataset.example) {
+    writePromptText = target.dataset.example;
+    const res = interpretPlainRequest(writePromptText, { tonic: prefs.homeTonic, minor: false }, writeChordText);
+    if (res.kind === 'routine' && res.routine) {
+      prefs.routines = [res.routine, ...prefs.routines].slice(0, 12);
+      persist();
+      activeRoutine = { routine: res.routine, stepIndex: 0 };
+      view = 'practice';
+      toast(res.summary);
+      renderShell();
+      applyRoutineStep();
+    } else if (res.lick) {
+      draftSource = draftLick = res.lick;
+      retunePractice(res.lick.key.tonic);
+      writeChordText = writeChords(res.lick.chords, res.lick.key);
+      writeStyle = res.lick.wish.style;
+      writeBusy = res.lick.wish.busy;
+      writeBeats = res.lick.beats;
+      prefs.homeTonic = res.lick.key.tonic;
+      persist();
+      syncRollerVisual();
+      toast(res.summary);
+      renderMain();
+    }
+    return;
+  }
+
+  if (target.dataset.setVoice) {
+    const v = target.dataset.setVoice as VoiceId;
+    prefs.sound.voice = v;
+    practiceVoice = v;
+    engine.setSoundConfig(prefs.sound);
+    persist();
+    refreshAudio();
+    renderMain();
+    openSoundModal();
+    const btn = document.querySelector<HTMLElement>('.sound-btn');
+    if (btn) btn.innerHTML = `<span class="sound-dot"></span>${esc(voiceLabel(v))}`;
+    return;
+  }
+
+  const act = target.dataset.act;
+  if (!act) return;
+
+  switch (act) {
+    case 'play':
+      await togglePlay();
+      break;
+    case 'undo-swipe':
+      undoSwipe?.();
+      break;
+    case 'review-again':
+      skipped.clear();
+      replayReviewed = true;
+      undoSwipe = undefined;
+      renderMain();
+      break;
+    case 'more-lines':
+      writeMoreLines();
+      break;
+    case 'card-backing':
+      cardBacking = !cardBacking;
+      refreshAudio();
+      renderMain();
+      break;
+    case 'card-speed':
+      cardSpeedPct = cardSpeedPct === 100 ? 75 : 100;
+      refreshAudio();
+      renderMain();
+      break;
+    case 'open-card-practice': {
+      const top = getDiscoverCards()[0];
+      if (top) { practiceMode = cardBacking ? 'both' : 'lead'; openInPractice(top.lick); }
+      break;
+    }
+    case 'ramp':
+      ramp = !ramp;
+      if (ramp) practiceSpeedPct = prefs.rampStart;
+      passNumber = 1;
+      refreshAudio();
+      renderMain();
+      break;
+    case 'next-piece': {
+      const list = practiceList();
+      const next = list[(list.findIndex(l => l.id === practiceOriginId) + 1) % list.length];
+      const resume = engine.isPlaying();
+      openInPractice(next, {ear: earFirst});
+      if (resume) await togglePlay();
+      break;
+    }
+    case 'play-set':
+      $<HTMLDialogElement>('#modal').close();
+      stopAllAudio();
+      autoNext = !autoNext;
+      loopBars = null;
+      selectedNote = selectedBar = null;
+      renderMain();
+      if (autoNext) await togglePlay();
+      break;
+    case 'toggle-ear':
+      earFirst = !earFirst;
+      if (earFirst && !ramp && practiceSpeedPct > 80) { practiceSpeedPct = 75; refreshAudio(); }
+      renderMain();
+      break;
+    case 'reveal-ear':
+      earFirst = false;
+      renderMain();
+      break;
+    case 'clear-loop':
+      loopBars = null;
+      refreshAudio();
+      renderMain();
+      break;
+    case 'rep-clean':
+    case 'rep-miss': {
+      const clean = act === 'rep-clean';
+      const shiftNow = shortestShift(practiceBaseKey.tonic, prefs.homeTonic);
+      const prevProg = prefs.progress[practiceOriginId] ?? createProgress(practiceOriginId, 'repertoire');
+      const res = recordPracticeRep(prevProg, shiftNow, clean, practiceSpeedPct);
+      prefs.progress[practiceOriginId] = res.next;
+      persist();
+      practiceSpeedPct = ramp ? Math.min(100, res.newTempoPct) : res.newTempoPct;
+      if (res.suggestTightLoop && !ramp && !autoNext && !loopBars && practiceLick.bars.length > 2) {
+        loopBars = [0, Math.ceil(practiceLick.bars.length / 2)];
+        toast(`Slowed to ${res.newTempoPct}% and looped first half.`);
+      } else if (res.fullyMasteredNow) {
+        toast('Learned in all 3 keys!');
+      } else if (res.keyCertifiedNow) {
+        toast(`Key of ${keyName(practiceLick.key)} certified! Try the next key chip.`);
+      } else {
+        toast(clean ? `Clean · ${practiceSpeedPct}%` : `Dropped to ${practiceSpeedPct}%.`);
+      }
+      refreshAudio();
+      renderMain();
+      break;
+    }
+    case 'record':
+      if (recorder.isRecording()) {
+        await recorder.stopRecording();
+        toast('Recorded! Compare Original vs. Mine.');
+        renderMain();
+      } else {
+        try {
+          stopAllAudio();
+          await recorder.startRecording();
+          renderMain();
+        } catch (err) {
+          toast(err instanceof Error ? err.message : 'Microphone unavailable.');
+        }
+      }
+      break;
+    case 'compare-orig':
+      compareStage = 'original';
+      await togglePlay();
+      renderMain();
+      break;
+    case 'compare-mine':
+      compareStage = 'mine';
+      renderMain();
+      await recorder.playMyTake(() => {
+        compareStage = 'idle';
+        renderMain();
+      });
+      break;
+    case 'compare-b2b':
+      await recorder.playBackToBack(makePlan(), (st) => {
+        compareStage = st === 'done' ? 'idle' : st;
+        renderMain();
+      });
+      break;
+    case 'clear-take':
+      recorder.clearTake();
+      compareStage = 'idle';
+      renderMain();
+      break;
+    case 'start-smart-session':
+      startSmartFingerSession();
+      break;
+    case 'routine-next':
+      if (activeRoutine) {
+        activeRoutine.stepIndex += 1;
+        if (activeRoutine.stepIndex >= activeRoutine.routine.steps.length) {
+          activeRoutine = null;
+          toast('Practice session complete.');
+          renderMain();
+        } else {
+          applyRoutineStep();
+        }
+      }
+      break;
+    case 'routine-stop':
+      activeRoutine = null;
+      renderMain();
+      break;
+    case 'open-sound':
+      openSoundModal();
+      break;
+    case 'test-bridge': {
+      const inp = document.getElementById('bridge-url') as HTMLInputElement | null;
+      prefs.sound.studioEndpoint = inp?.value.trim() ?? prefs.sound.studioEndpoint;
+      engine.setSoundConfig(prefs.sound);
+      persist();
+      const status = await engine.probeStudioBridge(prefs.sound.studioEndpoint);
+      if (status.ok) {
+        prefs.sound.voice = status.voices.includes('guitar') ? 'studio' : 'violin';
+        practiceVoice = prefs.sound.voice;
+        engine.setSoundConfig(prefs.sound);
+        persist();
+        toast(`Connected Studio Bridge (${status.voices.join(', ')})`);
+      } else {
+        if (!prefs.sound.studioEndpoint && prefs.sound.voice === 'studio') {
+          prefs.sound.voice = practiceVoice = 'fingerstyle';
+          engine.setSoundConfig(prefs.sound);
+          persist();
+        }
+        toast(prefs.sound.studioEndpoint ? 'Could not reach Studio Bridge at that URL.' : 'Disconnected.');
+
+      }
+      refreshAudio();
+      renderMain();
+      openSoundModal();
+      const btn = document.querySelector<HTMLElement>('.sound-btn');
+      if (btn) btn.innerHTML = `<span class="sound-dot"></span>${esc(voiceLabel(prefs.sound.voice))}`;
+      break;
+    }
+    case 'sync-offline-cache': {
+      const catalog = allCatalog();
+      const targetLicks = catalog.filter((l) => prefs.progress[l.id] || STARTER_REPERTOIRE.slice(0, 6).some((s) => s.id === l.id));
+      toast(`Caching ${targetLicks.length} studio renders to iPad...`);
+      let done = 0;
+      for (const l of targetLicks) {
+        const transposed = transposeLickToTonic(l, prefs.homeTonic);
+        const ok = await engine.cacheStudioPlan({
+          notes: transposed.bars.flatMap((b) => b.notes),
+          spans: spansOf(transposed.chords, transposed.beats),
+          beats: transposed.beats,
+          loop: [0, transposed.chords.length * transposed.beats],
+          tempo: transposed.tempo,
+          mode: 'both',
+          voice: prefs.sound.voice === 'violin' ? 'violin' : 'studio',
+        });
+        if (ok) done++;
+      }
+      toast(`Cached ${done}/${targetLicks.length} studio tracks for offline iPad use.`);
+      break;
+    }
+    case 'bring-line': {
+      stopAllAudio();
+      autoNext = false;
+      refreshPlayButtons();
+      openLineEditor($<HTMLDialogElement>('#modal'), view === 'practice' ? practiceLick : draftLick, line => {
+        prefs.homeTonic = line.key.tonic;
+        draftSource = draftLick = structuredClone(line);
+        writeChordText = writeChords(line.chords, line.key);
+        writeBeats = line.beats;
+        practiceMode = 'lead';
+        activeRoutine = null;
+        openInPractice(line);
+        if (!ramp) practiceSpeedPct = 100;
+        refreshTempo();
+      });
+      break;
+    }
+    case 'open-repertoire':
+      openRepertoireModal();
+      break;
+    case 'close-modal':
+      ($<HTMLDialogElement>('#modal')).close();
+      break;
+    case 'run-prompt': {
+      const inp = document.getElementById('plain-prompt') as HTMLInputElement | null;
+      writePromptText = inp?.value.trim() ?? '';
+      if (!writePromptText) return;
+      if (/https?:\/\/|youtu\.be|spotify:/i.test(writePromptText)) {
+        toast('Describe the phrasing, or use Bring a line for tab or your own recording.');
+        return;
+      }
+      stopAllAudio();
+      const res = interpretPlainRequest(writePromptText, { tonic: prefs.homeTonic, minor: false }, writeChordText);
+      if (res.kind === 'routine' && res.routine) {
+        prefs.routines = [res.routine, ...prefs.routines].slice(0, 12);
+        persist();
+        activeRoutine = { routine: res.routine, stepIndex: 0 };
+        view = 'practice';
+        toast(res.summary);
+        renderShell();
+        applyRoutineStep();
+      } else if (res.lick) {
+        draftSource = draftLick = res.lick;
+        retunePractice(res.lick.key.tonic);
+        writeChordText = writeChords(res.lick.chords, res.lick.key);
+        writeStyle = res.lick.wish.style;
+        writeBusy = res.lick.wish.busy;
+        writeBeats = res.lick.beats;
+        prefs.homeTonic = res.lick.key.tonic;
+        persist();
+        syncRollerVisual();
+        toast(res.summary);
+        renderMain();
+      }
+      break;
+    }
+    case 'apply-chords': {
+      const inp = document.getElementById('chord-box') as HTMLInputElement | null;
+      writeChordText = inp?.value.trim() || writeChordText;
+      regenerateDraft();
+      break;
+    }
+    case 'new-variation':
+      regenerateDraft();
+      break;
+    case 'toggle-wbeats':
+      writeBeats = writeBeats === 4 ? 3 : 4;
+      regenerateDraft();
+      break;
+    case 'toggle-wacoustic':
+      writeAcoustic = !writeAcoustic;
+      regenerateDraft();
+      break;
+    case 'save-draft': {
+      const saved = structuredClone(draftLick);
+      prefs.customLicks = [saved, ...prefs.customLicks.filter((l) => l.id !== saved.id)];
+      prefs.progress[saved.id] ??= createProgress(saved.id, 'repertoire');
+      persist();
+      toast('Saved to Repertoire.');
+      break;
+    }
+    case 'practice-draft':
+      openInPractice(draftLick);
+      break;
+    case 'export-backup': {
+      const blob = new Blob([exportPrivateBackup(prefs)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `stringwork-private-backup-${new Date().toISOString().slice(0, 10)}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+      toast('Exported private backup JSON.');
+      break;
+    }
+    case 'import-backup': {
+      const input = document.createElement('input');
+      input.type = 'file';
+      input.accept = 'application/json';
+      input.onchange = async () => {
+        const file = input.files?.[0];
+        if (!file) return;
+        try {
+          prefs = importPrivateBackup(await file.text());
+          availableVoices(prefs);
+          practiceVoice = prefs.sound.voice;
+          retunePractice(prefs.homeTonic);
+          retuneDraft(prefs.homeTonic);
+          persist();
+          engine.setSoundConfig(prefs.sound);
+          ($<HTMLDialogElement>('#modal')).close();
+          toast('Restored private backup.');
+          renderShell();
+        } catch {
+          toast('Invalid backup file.');
+        }
+      };
+      input.click();
+      break;
+    }
+  }
+});
+
+// Sound modal live inputs
+document.addEventListener('input', (e) => {
+  const el = e.target as HTMLInputElement;
+  if (el.id === 'plain-prompt') writePromptText = el.value;
+  if (el.id === 'chord-box') writeChordText = el.value;
+  if (el.id === 'backing-vol') {
+    prefs.sound.backingLevel = Number(el.value);
+    $("label[for='backing-vol']").textContent = 'Chord backing level (' + Math.round(100 * Number(el.value)) + '%)';
+    engine.setSoundConfig(prefs.sound);
+    persist();
+  }
+});
+
+document.addEventListener('change', e => {
+  if ((e.target as HTMLInputElement).id === 'backing-vol') refreshAudio();
+});
+
+// Keyboard & Bluetooth Footswitch (AirTurn / PageFlip / Donner) bindings
+document.addEventListener('keydown', (e) => {
+  const tag = (document.activeElement ?? document.body).tagName;
+  if (tag === 'INPUT' || tag === 'TEXTAREA') {
+    if (e.key === 'Enter' && (document.activeElement as HTMLElement).id === 'plain-prompt') {
+      e.preventDefault();
+      document.querySelector<HTMLButtonElement>('[data-act="run-prompt"]')?.click();
+    } else if (e.key === 'Enter' && (document.activeElement as HTMLElement).id === 'chord-box') {
+      e.preventDefault();
+      document.querySelector<HTMLButtonElement>('[data-act="apply-chords"]')?.click();
+    }
+    return;
+  }
+  const modal = document.getElementById('modal') as HTMLDialogElement | null;
+  if (modal?.open) return;
+
+  const k = e.key;
+  const low = k.toLowerCase();
+  const f = prefs.footswitch;
+
+  if (k === ' ' || k === f.play) {
+    e.preventDefault();
+    void togglePlay();
+  } else if (k === 'ArrowRight' && view === 'practice') {
+    e.preventDefault();
+    document.querySelector<HTMLButtonElement>('[data-act="next-piece"]')?.click();
+  } else if (k === f.faster && view === 'practice') {
+    e.preventDefault();
+    document.querySelector<HTMLButtonElement>('[data-speed="5"]')?.click();
+  } else if (k === f.slower) {
+    e.preventDefault();
+    if (view === 'practice') document.querySelector<HTMLButtonElement>('[data-speed="-5"]')?.click();
+  } else if (k === '-' || k === '_') {
+    e.preventDefault();
+    setGlobalTonic(prefs.homeTonic - 1);
+  } else if (k === '+' || k === '=') {
+    e.preventDefault();
+    setGlobalTonic(prefs.homeTonic + 1);
+  } else if (low === f.clean && view === 'practice') {
+    e.preventDefault();
+    document.querySelector<HTMLButtonElement>('[data-act="rep-clean"]')?.click();
+  } else if (low === f.miss && view === 'practice') {
+    e.preventDefault();
+    document.querySelector<HTMLButtonElement>('[data-act="rep-miss"]')?.click();
+  } else if (low === f.record && view === 'practice') {
+    e.preventDefault();
+    document.querySelector<HTMLButtonElement>('[data-act="record"]')?.click();
+  } else if (low === f.earToggle && view === 'practice') {
+    e.preventDefault();
+    document.querySelector<HTMLButtonElement>('[data-act="toggle-ear"]')?.click();
+  }
+});
+
+// Battery-friendly 60fps playhead loop (runs only while audio is actively playing)
+let rafId = 0;
+function startPlayheadLoop(): void {
+  if (rafId) return;
+  const tick = () => {
+    if (!engine.isPlaying()) {
+      rafId = 0;
+      activeSheet?.movePlayhead(null);
+      document.body.classList.remove('player-turn');
+      return;
+    }
+    activeSheet?.movePlayhead(engine.currentBeat());
+    document.body.classList.toggle('player-turn', view === 'practice' && engine.isPlayerTurn());
+    rafId = requestAnimationFrame(tick);
+  };
+  rafId = requestAnimationFrame(tick);
+}
+
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden && engine.isPlaying()) {
+    stopAllAudio();
+    refreshPlayButtons();
+  }
+});
+
+renderShell();
+
+if (prefs.sound.studioEndpoint) void engine.probeStudioBridge();

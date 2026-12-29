@@ -1,0 +1,41 @@
+# Sound sources and listening notes
+
+## Picked and fingerstyle nylon
+
+[Meta Nylon Guitar](https://github.com/facebookincubator/Meta-open-sound/blob/main/systems/instruments/meta-nylon-guitar/README.md) includes a fingerstyle layer and two picked layers. Stringwork uses Vel02Pick and Vel01Finger across all six strings. It plays the recording for the actual string and fret in the tab, including different recordings when a pitch can be played in two positions. Changing speed moves attacks and releases, without changing the recorded pitch.
+
+The [instrument license](https://github.com/facebookincubator/Meta-open-sound/blob/main/README.md#license) is CC0. The original license is also in `public/audio/fingerstyle/LICENSE`. Each bank contains 108 isolated notes, frets 0–17. Acoustic fingering is limited to fret 12. Each layer uses one take per string and fret. Slurs use changes in attack and level. There are no sampled slide transitions or alternate takes on repeated notes. Technical checks do not establish listener approval.
+
+To rebuild, download the WAV ZIP from [Meta Nylon v1.0.1](https://github.com/facebookincubator/Meta-open-sound/releases/tag/meta-nylon-guitar-v1.0.1). The archive used here has SHA-256 `3bf96ab82c6577077135210fe1c8696dbb98a562bff2dafe0fe9cf8ba56ca0dc`. Run `python3 scripts/prepare-nylon.py PATH_TO_ZIP picked` and repeat with `fingerstyle` in place of `picked` with NumPy, SciPy and ffmpeg installed. This checks each source file against the archive manifest, trims leading silence, partially balances attack levels, and encodes stereo MP3s at 48 kHz. Rebuild the app afterwards.
+
+## Clean electric
+
+[Karoryfer Black and Green Guitars](https://shop.karoryfer.com/pages/free-black-and-green-guitars) provides the Green guitar. The app uses the ordinary picked Gretsch samples at two dynamics with two alternating takes for each MIDI pitch 40–81. Each pitch has a specific recording, shared by equivalent fret positions. The conversion trims the attack lead-in, rolls off lows and highs, balances levels and applies mild saturation. The [CC0 license](https://github.com/sfzinstruments/karoryfer.black-and-green-guitars/blob/main/LICENSE) is included in `public/audio/electric/LICENSE`.
+
+Download the instrument archive from the [v1.000 release](https://github.com/sfzinstruments/karoryfer.black-and-green-guitars/releases/tag/v1.000) and run `python3 scripts/prepare-electric.py PATH_TO_ZIP` with NumPy, SciPy and ffmpeg. The release file is `Karoryfer_Black_And_Green_Guitars_1000.zip`, SHA-256 `ba95221d32fb6386c5d0a0799b93904fd55520aca017c5f121da290075c140c0`. The source snapshot can have damaged WAVs due to line ending conversion.
+
+## Other free options
+
+- [Shreddage 3 Stratus Free](https://impactsoundworks.com/product/shreddage-3-stratus-free-kp/) is a neck-pickup electric guitar for Kontakt Player. It requires separate installation.
+- [MG Soft Nylon Guitar Lite](https://www.pianobook.co.uk/packs/mg-soft-nylon-guitar-lite/) is a separate Pianobook download for Decent Sampler. Download requires sign-in.
+- [Emilyguitar](https://shop.karoryfer.com/pages/free-emilyguitar) is a flatwound electric guitar with WAV and SFZ files. It is a candidate for a future comparison.
+- [Bovo Violin](https://bovo.ai/instruments/violin) is a free solo instrument with a Mac plugin. Its download asks for email verification. [Muse Strings](https://www.musehub.com/muse-sounds/muse-strings) offers solo violins in MuseScore Studio.
+
+These options are not bundled. The audition does not use commercial Soft Nylon or Friedlander patches. Compare a new patch against the same short line before expanding the repertoire.
+
+## Optional Mac plugin bridge
+
+The public player only offers the three bundled guitars. In the local build, an installed [Bovo Violin](https://bovo.ai/instruments/violin) VST3 can play the lead. The [Bovo manual](https://bovo.ai/instruments/violin/manual/print) describes its G3 minimum and Assisted controls. The bridge rejects lower notes to preserve the tab and pitch. Sustained strings can partly cover a short note, especially when crossing strings.
+
+For a compatible, installed AU or VST3 instrument, run the following from the repository. Select a patch in the editor and close it to save. Use `violin` instead of `guitar` for a violin patch.
+
+```sh
+uv run --with pedalboard --with mido --with numpy python server/studio-bridge.py --setup guitar --plugin /path/to/instrument.vst3
+uv run --with pedalboard --with mido --with numpy python server/studio-bridge.py --serve
+```
+
+In Sound → Mac studio, connect to `http://127.0.0.1:8787` from the Mac. For iPad access, bind explicitly with `--host` and the Mac's LAN address. Use a trusted network only. The optional bridge accepts unauthenticated render requests. Its default bind is loopback. Avoid exposing it to the internet. The iPad launcher does not start it.
+
+State and rendered audio stay under the user's local Stringwork application support directory. Saved browser takes use IndexedDB and depend on the server, patch profile, exact notes, mode, backing level and tempo. New keys, tempos and loop boundaries need a new render. Studio loops are limited to three minutes. Reconnect after changing patches. MIDI controller assignments, legato and polyphony depend on the selected plugin.
+
+`uv run --with pedalboard --with mido --with numpy python test/test_studio.py` tests message encoding, short double stops, timing and patch identity using a stand-in instrument. Browser tests use a simulated bridge. Neither test validates an actual commercial patch.

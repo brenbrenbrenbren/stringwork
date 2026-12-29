@@ -1,0 +1,13 @@
+node_modules/
+dist/
+.DS_Store
+*.local
+.env
+.env.*
+coverage/
+.local/
+studio-renders/
+__pycache__/
+.venv/
+audition/
+stringwork-private-backup-*.json

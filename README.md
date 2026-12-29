@@ -1,0 +1,37 @@
+# Stringwork
+
+An iPad-first guitar practice app. Pieces store timed notes and fingerings. Change the key, tempo or voice and the player uses those same notes. Tab always shows guitar strings, chord names and Nashville numbers.
+
+## Play
+
+[Open Stringwork](https://brenbrenbrenbren.github.io/stringwork/). Discover opens with *Late Turn*, a four-bar picked run. Press Play, then swipe the tab right to keep a line or left to pass. If the line was playing, the next one plays automatically. Unsure puts it in Later. Favourite pins it at the top of Repertoire. Undo reverses the last rating. Open Practice to slow a line down without rating it.
+
+- **Sound** — Tap the instrument name for picked nylon, clean electric or fingerstyle nylon. The switch keeps the notes and tempo. Discover plays just the line until you turn on Chords. The web player loads individual recorded notes as needed.
+- **Mac** — Open `dist/Stringwork.html` after building for a single-file copy with instruments and fonts. The `#listen` address still opens the fingerstyle example.
+- **Optional local Wi-Fi copy** — On the Mac, double-click `Start on iPad.command` and scan the QR code on the same trusted Wi-Fi. Leave the Terminal window open for page reloads. Control-C stops sharing. The launcher serves just the built player on port 4176. Anyone who can reach that port can load the player.
+- **Storage** — Keep using the same address and browser. Mac, iPad, file and web addresses have separate storage. Use Sound → Export Private Backup to move your lines and progress. The backup can contain connection settings. Store it privately. Live microphone recording requires a secure context such as HTTPS or localhost. You can open existing recordings over local Wi-Fi.
+
+## Practice
+
+Tap **Start slow**, then **Play**. The initial setting is 50%. Adjust it with – or + while stopped. Each pass adds five percentage points up to 100%. In Take Turns, your reply gets the same tempo as the example. Stop returns to the chosen start. Clean and Miss register your own assessment. The automatic ramp gives no mastery credit.
+
+Tap a bar to loop it or a fret to edit it. Your edits are saved on this device. Editing a starter or transposition creates a separate copy. **Next →** also works with the right arrow on a keyboard or pedal. **Switch → Play hands-free from here** runs each piece three times, once around the list. In a saved repertoire with at least two pieces, start on a saved piece to play just that repertoire. The ramp restarts for each piece.
+
+## Bring in music
+
+Use **Write → Bring a line** or **Practice → Switch → Bring a line**. Set the source key, chords, tempo and meter. Saving opens the line in that key. You can also describe a style and progression in Write. The built-in writer recognizes common instructions and generates a new line locally. It does not fetch music or analyze URLs.
+
+- Paste six aligned tab rows in standard tuning, high e first. Use `|` for bars, dashes for space, and h, p or slash for articulation. Spacing supplies timing. For precise durations use named notes or JSON.
+- Named pitches include octaves. `E4:0.5` means half a beat. `C#4+A4` gives a double stop and `R` a rest. Each defaults to one beat. Use spaces between bars of chords and commas between changes within a bar.
+- Open one pitched MIDI track and channel, 3/4 or 4/4. The first tempo is used. For a solo recording, enter its tempo first. The local detector accepts up to one minute of clear melody, aligns the first note to beat one and rounds to sixteenths. Review pitches, repeated notes and rests. The detector does not separate a band into parts.
+- For a chat agent, expand **How to enter a line → Save current piece as JSON**. This exports only the musical data. Paste or open the agent's edited JSON to practice it. Fields are `title`, `key`, `tempo`, `beats`, `chords` and `notes`. Each note has absolute zero-based beat `at`, duration `d` in beats and `spots` with string `s` (0 low E to 5 high e) and fret `f` (0–12). Optional fields include `how` (hammer, pull, slide), `ring` and `vel` (above 0 through 1). Imports allow up to 64 bars and 1,024 events.
+
+## Development
+
+Use Node 20.1+ and npm. Run `npm ci`, then `npm run dev` for development or `npm run build` for the web and single-file copies. Rebuild after edits before using the iPad launcher. All three guitar voices are included.
+
+- `npm test` checks pitch, fret reach, writer, progression, timing and imports. `npm run test:e2e` builds, uses installed Chrome and checks the launcher on loopback. For WebKit, run `node node_modules/playwright-core/cli.js install webkit` then `WEBKIT=1 node test/practice-e2e.mjs`.
+- `src/core/` owns musical data, the writer, practice scheduling, imports and taste. `src/audio/` handles playback, local transcription and recording. `src/ui/` owns tab, import forms and local preferences. `src/main.ts` connects the three views.
+- See [Sound sources and optional Mac setup](docs/SOUND_RESEARCH.md) for sample provenance, limitations, reproducible conversion and plugin tests. The browser instruments work without a plugin host.
+
+Personal history and editable lines stay in browser storage. Mic takes stay in memory. Only a configured Mac bridge receives note plans to render. Keep backups, private recordings, plugin states, render caches and paid sample libraries out of git.

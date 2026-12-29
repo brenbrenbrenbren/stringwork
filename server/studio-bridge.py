@@ -1,0 +1,611 @@
+#!/usr/bin/env python3
+"""
+Dual-Voice Studio Render Bridge for Stringwork (macOS Apple Silicon / Intel).
+
+Optional Mac plugin host. Requires a local instrument and a saved patch.
+Use --setup guitar or --setup violin with --plugin /path/to/instrument.vst3.
+Only the instrument's own mappings determine which articulations and CCs respond.
+
+One-time setup (opens the plugin editor once per voice to select the patch, then saves state locally):
+    uv run --with pedalboard --with mido --with numpy python3 server/studio-bridge.py --setup guitar
+    uv run --with pedalboard --with mido --with numpy python3 server/studio-bridge.py --setup violin
+
+Start locally (use --host with the Mac LAN address for an iPad on trusted Wi-Fi):
+    uv run --with pedalboard --with mido --with numpy python3 server/studio-bridge.py --serve
+
+Render quick local audition clips of Stringwork's starter phrases once setup is done:
+    uv run --with pedalboard --with mido --with numpy python3 server/studio-bridge.py --test-render
+"""
+import argparse
+import hashlib
+import io
+import json
+import math
+import subprocess
+import tempfile
+import threading
+import wave
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+OPEN_MIDI = [40, 45, 50, 55, 59, 64]
+STATE_DIR = Path.home() / "Library" / "Application Support" / "Stringwork" / "studio-states"
+CACHE_DIR = Path.home() / "Library" / "Application Support" / "Stringwork" / "render-cache"
+SR = 44100
+
+KONTAKT_CANDIDATES = [
+    "/Library/Audio/Plug-Ins/Components/Kontakt 8.component",
+    "/Library/Audio/Plug-Ins/VST3/Kontakt 8.vst3",
+    "/Library/Audio/Plug-Ins/Components/Kontakt 7.component",
+    "/Library/Audio/Plug-Ins/VST3/Kontakt 7.vst3",
+    "/Library/Audio/Plug-Ins/Components/Kontakt.component",
+    "/Library/Audio/Plug-Ins/VST3/Kontakt.vst3",
+    "/Library/Audio/Plug-Ins/Components/DecentSampler.component",
+    "/Library/Audio/Plug-Ins/VST3/DecentSampler.vst3",
+]
+
+
+def find_plugin(explicit: str = "") -> str:
+    if explicit:
+        p = Path(explicit).expanduser()
+        if not p.exists():
+            raise SystemExit(f"Plugin not found: {p}")
+        return str(p)
+    for cand in KONTAKT_CANDIDATES:
+        if Path(cand).exists():
+            return cand
+    raise SystemExit(
+        "No Kontakt Player (or DecentSampler) plugin found in /Library/Audio/Plug-Ins/.\n"
+        "Install free Native Instruments Kontakt 8 Player via Native Access, or pass --plugin /path/to/plugin.vst3"
+    )
+
+
+def chord_tones(chord: dict) -> list[int]:
+    root = int(chord["root"]) % 12
+    q = str(chord.get("quality", ""))
+    minor = q.startswith("m") and not q.startswith("maj")
+    sus = "sus" in q
+    dim = "dim" in q or "°" in q
+    third = (2 if "sus2" in q else 5) if sus else (3 if minor or dim else 4)
+    fifth = 6 if (dim or "b5" in q) else (8 if ("aug" in q or "+" in q) else 7)
+    return [(root + i) % 12 for i in (0, third, fifth)]
+
+
+def build_guitar_midi_events(plan: dict, include_lead: bool, include_chords: bool, backing_scale: float = 0.72) -> tuple[list[tuple[bytes, float]], float]:
+    """
+    Encode guitar MIDI for a local instrument:
+      - Micro-rolled double stops and chords (7–11 ms organic finger spread)
+      - Overlapping note durations (+32 ms) on hammer/pull/slide for patches supporting legato
+      - Gentle warm acoustic chord bed underneath the lead when requested
+    """
+    import mido
+
+    bpm = float(plan.get("tempo", 76))
+    beat_sec = 60.0 / bpm
+    loop_from, loop_to = plan.get("loop", [0, 16])
+    loop_dur = (loop_to - loop_from) * beat_sec
+    msgs: list[tuple[float, int, bytes]] = []  # (time_sec, priority, raw_bytes)
+
+    def add_note(t_on: float, t_off: float, note: int, vel: int):
+        note = max(36, min(96, note))
+        vel = max(24, min(120, vel))
+        msgs.append((max(0.0, t_on), 2, mido.Message("note_on", note=note, velocity=vel).bytes()))
+        msgs.append((max(t_on + 0.04, t_off), 1, mido.Message("note_off", note=note, velocity=0).bytes()))
+
+    if include_chords and plan.get("spans"):
+        for sp in plan["spans"]:
+            at = float(sp["at"])
+            dur = float(sp["d"])
+            if at >= loop_to - 1e-6 or at + dur <= loop_from + 1e-6:
+                continue
+            chord = sp["chord"]
+            bass_pc = int(chord["bass"] if chord.get("bass") is not None else chord["root"]) % 12
+            bass = 40 + ((bass_pc - 4) % 12)
+            triad = []
+            for pc in chord_tones(chord):
+                n = 52 + ((pc - 4) % 12)
+                if n < 53:
+                    n += 12
+                if n > 64:
+                    n -= 12
+                triad.append(n)
+            triad.sort()
+            t0 = (at - loop_from) * beat_sec
+            d_sec = min(dur, loop_to - at) * beat_sec
+            # Soft thumb + warm inner chord on downbeat
+            for idx, m in enumerate([bass, *triad]):
+                add_note(t0 + idx * 0.012, t0 + d_sec - 0.04, m, int(round(56 * backing_scale)))
+            if dur >= 3:
+                mid_t = t0 + 2.0 * beat_sec
+                if mid_t < loop_dur - 0.15:
+                    for idx, m in enumerate([triad[0], triad[-1]]):
+                        add_note(mid_t + idx * 0.01, t0 + d_sec - 0.04, m, int(round(44 * backing_scale)))
+
+    if include_lead:
+        notes = sorted(
+            [n for n in plan.get("notes", []) if loop_from - 1e-6 <= float(n["at"]) < loop_to - 1e-6],
+            key=lambda n: float(n["at"]),
+        )
+        for i, n in enumerate(notes):
+            at = float(n["at"])
+            dur = float(n["d"])
+            t0 = (at - loop_from) * beat_sec
+            extra_ring = 0.55 if n.get("ring") else 0.02
+            # If the next note is a hammer/pull/slide, overlap this note by +32ms for legato patches.
+            next_is_slur = i + 1 < len(notes) and notes[i + 1].get("how") in ("hammer", "pull", "slide")
+            overlap = 0.032 if next_is_slur else 0.0
+            t1 = min(loop_dur + 0.35, t0 + dur * beat_sec + extra_ring + overlap)
+            base_vel = int(round(float(n.get("vel", 0.74)) * 108))
+            if n.get("how") in ("hammer", "pull", "slide"):
+                base_vel = max(48, base_vel - 10)
+            for idx, sp in enumerate(n.get("spots", [])):
+                midi_note = OPEN_MIDI[int(sp["s"])] + int(sp["f"])
+                add_note(t0 + idx * 0.008, t1, midi_note, base_vel)
+
+    msgs.sort(key=lambda x: (x[0], x[1]))
+    return [(bytes(b), t) for t, _, b in msgs], loop_dur + 1.2
+
+
+def bovo_events(plan: dict) -> tuple[list[tuple[bytes, float]], float]:
+    """Live keyboard, Assisted. In Bovo, sending CC1 takes dynamics out of Auto."""
+    start, end = plan["loop"]
+    beat = 60 / float(plan["tempo"])
+    length = (end - start) * beat
+    notes = []
+    for n in plan.get("notes", []):
+        if start <= n["at"] < end:
+            for spot in n["spots"]:
+                pitch = OPEN_MIDI[spot["s"]] + spot["f"]
+                if not 55 <= pitch <= 105:
+                    raise ValueError("Bovo starts at G3. Choose a higher line or a guitar voice.")
+                notes.append(((n["at"] - start) * beat, pitch, n))
+    notes.sort(key=lambda x: (x[0], x[1]))
+    chord = any(a[0] == b[0] for a, b in zip(notes, notes[1:]))
+    if any(sum(t == at for t, _, _ in notes) > 4 for at in {t for t, _, _ in notes}):
+        raise ValueError("Use up to four simultaneous notes on violin.")
+    # Leave CC1, CC11, bow force and vibrato under Assisted control. Some
+    # hosts apply a saved room asynchronously, so set the room before the downbeat.
+    events = [(bytes([176, cc, value]), 0.0) for cc, value in
+              [(109, 44), (91, 7), (94, 12), (92, 30), (72, 127), (71, 4)]]
+    for i, (time, pitch, n) in enumerate(notes):
+        off = time + n["d"] * beat
+        if i + 1 < len(notes) and not chord:
+            next_at, next_pitch, nxt = notes[i+1]
+            slur = next_pitch != pitch and nxt.get("how") in ("hammer", "pull", "slide")
+            if abs(next_at - off) < .025 and slur:
+                off = next_at + min(.025, .18 * nxt["d"] * beat)
+            else:
+                off = min(off, next_at - min(.045, .33 * (next_at - time)))
+        vel = max(1, min(127, round(112 * n.get("vel", .72) + (24 if n["d"] <= .25 else 0))))
+        events.extend([(bytes([144, pitch, vel]), time), (bytes([128, pitch, 0]), min(length, max(time + .01, off)))])
+    events.sort(key=lambda m: (m[1], m[0][0] == 144))
+    return events, length + .5
+
+
+def build_violin_midi_events(plan: dict) -> tuple[list[tuple[bytes, float]], float]:
+    """
+    Encode violin MIDI for patches using CC11 dynamics and CC1 vibrato:
+      - CC11 (Expression/Dynamics): warm singing bow curve (64–86), breathing subtly on held notes
+      - CC1 (Vibrato intensity): stays clean & minimal (~14) on brisk fiddle eighth notes,
+        swells organically (~54) on sustained tones > 0.55 s
+      - Monophonic true-legato overlap (+26 ms) between adjacent notes so compatible
+        bow transitions connect smoothly without choppy gaps
+    """
+    import mido
+
+    bpm = float(plan.get("tempo", 88))
+    beat_sec = 60.0 / bpm
+    loop_from, loop_to = plan.get("loop", [0, 16])
+    loop_dur = (loop_to - loop_from) * beat_sec
+    msgs: list[tuple[float, int, bytes]] = []
+
+    # Initial warm bow dynamics & subtle vibrato floor
+    msgs.append((0.0, 0, mido.Message("control_change", control=11, value=70).bytes()))
+    msgs.append((0.0, 0, mido.Message("control_change", control=1, value=14).bytes()))
+
+    notes = sorted(
+        [n for n in plan.get("notes", []) if loop_from - 1e-6 <= float(n["at"]) < loop_to - 1e-6],
+        key=lambda n: float(n["at"]),
+    )
+
+    for i, n in enumerate(notes):
+        at = float(n["at"])
+        dur_s = float(n["d"]) * beat_sec
+        t0 = (at - loop_from) * beat_sec
+        next_gap = ((float(notes[i + 1]["at"]) - loop_from) * beat_sec - (t0 + dur_s)) if i + 1 < len(notes) else 1.0
+        # Slight legato overlap when connected cleanly to next note
+        t1 = t0 + dur_s + (0.026 if -0.02 <= next_gap <= 0.06 else -0.01)
+        vel = int(max(52, min(110, round(float(n.get("vel", 0.76)) * 106))))
+
+        # Preserve every written pitch. The patch determines its available range and polyphony.
+        spots = sorted(n.get("spots", []), key=lambda s: OPEN_MIDI[int(s["s"])] + int(s["f"]))
+        for sp in spots:
+            midi_note = OPEN_MIDI[int(sp["s"])] + int(sp["f"])
+            msgs.append((max(0.0, t0), 2, mido.Message("note_on", note=midi_note, velocity=vel).bytes()))
+            msgs.append((max(t0 + 0.05, t1), 1, mido.Message("note_off", note=midi_note, velocity=0).bytes()))
+
+        # Sculpt bow phrasing (CC11) & delayed vibrato bloom (CC1) on longer tones
+        if dur_s >= 0.52:
+            steps = 8
+            for k in range(steps + 1):
+                frac = k / steps
+                tk = t0 + frac * dur_s
+                swell = math.sin(frac * math.pi)
+                cc11 = int(round(66 + 18 * swell))
+                # Delayed vibrato blooms gently after bow settles (first 25% straight, then warm vibrato)
+                vib_curve = max(0.0, (frac - 0.22) / 0.78) * math.sin(min(1.0, frac * 1.15) * math.pi)
+                cc1 = int(round(14 + 44 * vib_curve))
+                msgs.append((tk, 0, mido.Message("control_change", control=11, value=cc11).bytes()))
+                msgs.append((tk, 0, mido.Message("control_change", control=1, value=cc1).bytes()))
+        else:
+            msgs.append((t0, 0, mido.Message("control_change", control=11, value=72).bytes()))
+            msgs.append((t0, 0, mido.Message("control_change", control=1, value=12).bytes()))
+
+    msgs.sort(key=lambda x: (x[0], x[1]))
+    return [(bytes(b), t) for t, _, b in msgs], loop_dur + 1.0
+
+
+def encode_mp3(stereo_f32) -> bytes:
+    """Normalize cleanly and encode stereo float32 (2, N) -> crisp 192 kbps MP3 (or WAV fallback)."""
+    import numpy as np
+
+    arr = np.asarray(stereo_f32, dtype=np.float32)
+    if arr.ndim == 2 and arr.shape[0] <= 2 and arr.shape[1] > 2:
+        arr = arr.T  # (N, ch)
+    if arr.ndim == 1:
+        arr = np.stack([arr, arr], axis=1)
+    peak = float(np.max(np.abs(arr))) if len(arr) else 0.0
+    if peak > 1e-5:
+        arr = arr * min(1.8, 0.88 / peak)
+    pcm = np.clip(arr * 32767.0, -32768, 32767).astype(np.int16)
+
+    # Try ffmpeg MP3 (small, instant over Wi-Fi to iPad Safari); fallback to WAV if ffmpeg absent
+    try:
+        # A seekable file gives the encoder room to write the delay/padding header.
+        with tempfile.NamedTemporaryFile(suffix=".mp3") as out:
+            proc = subprocess.run(
+                ["ffmpeg", "-y", "-v", "error", "-f", "s16le", "-ar", str(SR), "-ac", "2",
+                 "-i", "pipe:0", "-b:a", "192k", out.name],
+                input=pcm.tobytes(), stderr=subprocess.PIPE,
+            )
+            if proc.returncode == 0:
+                return out.read()
+    except FileNotFoundError:
+        pass
+
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as wf:
+        wf.setnchannels(2)
+        wf.setsampwidth(2)
+        wf.setframerate(SR)
+        wf.writeframes(pcm.tobytes())
+    return buf.getvalue()
+
+
+def apply_bovo_profile(plug) -> None:
+    plug.performance_mode = "Live keyboard"
+    plug.legato_character = "Classical Cantabile"
+    plug.venue = "Studio"
+    plug.reverb_amount = .065
+    plug.finger_damping = 1.0
+    plug.shared_string_resonance = .05
+    plug.auto_expression = True
+    plug.auto_bow_character = True
+    plug.auto_vibrato_intensity = True
+
+
+def setup_bovo() -> None:
+    """Set up the user's installed instrument with a dry practice patch."""
+    from pedalboard import load_plugin
+    path = Path.home() / "Library/Audio/Plug-Ins/VST3/Bovo Violin.vst3"
+    state_file, meta_file = STATE_DIR / "violin.state", STATE_DIR / "violin.json"
+    if state_file.exists() or meta_file.exists():
+        raise SystemExit("A violin patch already exists. Leaving it unchanged.")
+    plug = load_plugin(str(path))
+    apply_bovo_profile(plug)
+    STATE_DIR.mkdir(parents=True, exist_ok=True)
+    state_file.write_bytes(plug.raw_state)
+    meta_file.write_text(json.dumps({"voice": "violin", "plugin": str(path)}, indent=2))
+    print(f"Saved {plug.name}, {plug.venue}, {plug.legato_character}, reverb {plug.reverb_amount}.")
+
+
+def run_setup(voice: str, plugin_path: str) -> None:
+    from pedalboard import load_plugin
+
+    STATE_DIR.mkdir(parents=True, exist_ok=True)
+    state_file = STATE_DIR / f"{voice}.state"
+    meta_file = STATE_DIR / f"{voice}.json"
+
+    print(f"\nLoading {plugin_path} for '{voice}' voice...")
+    plugin = load_plugin(plugin_path)
+    if state_file.exists() and meta_file.exists() and json.loads(meta_file.read_text()).get("plugin") == plugin_path:
+        plugin.raw_state = state_file.read_bytes()
+    print(f"Choose your {voice} patch. Close the plugin window to save it.")
+    plugin.show_editor()
+    state_file.write_bytes(plugin.raw_state)
+    meta_file.write_text(json.dumps({"voice": voice, "plugin": plugin_path}, indent=2))
+    print(f"Saved {voice} state to {state_file} ({state_file.stat().st_size // 1024} KB).")
+
+
+class StudioEngine:
+    def __init__(self, plugin_override: str = ""):
+        from pedalboard import load_plugin
+
+        self.plugins: dict[str, object] = {}
+        self.locks: dict[str, threading.Lock] = {}
+        self.meta: dict[str, dict] = {}
+        CACHE_DIR.mkdir(parents=True, exist_ok=True)
+
+        profile = hashlib.sha256(b"stringwork-midi-v7")
+        for voice in ("guitar", "violin"):
+            sf = STATE_DIR / f"{voice}.state"
+            mf = STATE_DIR / f"{voice}.json"
+            if not sf.exists():
+                continue
+            meta = json.loads(mf.read_text()) if mf.exists() else {}
+            ppath = plugin_override or meta.get("plugin") or find_plugin()
+            print(f"Pre-loading {voice} voice from {sf.name} ({Path(ppath).name})...", flush=True)
+            plug = load_plugin(ppath)
+            state = sf.read_bytes()
+            plug.raw_state = state
+            profile.update(voice.encode())
+            profile.update(ppath.encode())
+            profile.update(state)
+            self.plugins[voice] = plug
+            self.locks[voice] = threading.Lock()
+            self.meta[voice] = {**meta, "bovo": Path(ppath).name == "Bovo Violin.vst3"}
+        self.profile = profile.hexdigest()[:24]
+
+    def available_voices(self) -> list[str]:
+        return list(self.plugins.keys())
+
+    def render_plan(self, plan: dict) -> tuple[bytes, str]:
+        import numpy as np
+
+        req_voice = plan.get("voice", "guitar")
+        mode = plan.get("mode", "both")
+        backing = float(plan.get("backingLevel", 0.34))
+        if req_voice not in self.plugins:
+            raise ValueError("No saved patch for the requested instrument.")
+        if mode not in ("lead", "both", "chords") or not 0 <= backing <= 1:
+            raise ValueError("Invalid mode or backing level.")
+        bpm = float(plan["tempo"])
+        start, end = plan["loop"]
+        if not 6.25 <= bpm <= 340 or not 0 < (end - start) * 60 / bpm <= 180:
+            raise ValueError("Choose a loop of up to three minutes for studio playback.")
+        if mode == "chords" and backing > 0.02 and "guitar" not in self.plugins:
+            raise ValueError("Chord backing requires a saved guitar patch.")
+        key = json.dumps([self.profile, plan], sort_keys=True, allow_nan=False)
+        cache_key = hashlib.sha256(key.encode()).hexdigest()[:24]
+        cached_mp3 = CACHE_DIR / f"{cache_key}.mp3"
+        if cached_mp3.exists():
+            return cached_mp3.read_bytes(), "audio/mpeg"
+
+        want_violin = req_voice == "violin"
+        have_guitar = "guitar" in self.plugins
+
+        tracks: list[np.ndarray] = []
+
+        if want_violin:
+            if mode != "chords":
+                bovo = self.meta["violin"]["bovo"]
+                v_msgs, v_dur = (bovo_events if bovo else build_violin_midi_events)(plan)
+                with self.locks["violin"]:
+                    plugin = self.plugins["violin"]
+                    if bovo:
+                        # The plugin initializes its Live defaults on the first processing block.
+                        # Warm it up before applying parameters and starting the musical clock.
+                        plugin([], duration=.06, sample_rate=SR, num_channels=2)
+                        apply_bovo_profile(plugin)
+                        times = [at for msg, at in v_msgs if msg[0] == 144]
+                        plugin.articulation = "Arco / chords" if len(set(times)) < len(times) else "Legato"
+                    v_audio = plugin(v_msgs, duration=v_dur, sample_rate=SR, num_channels=2, reset=not bovo)
+                    if v_msgs and not np.max(np.abs(v_audio)) > 0.0001:
+                        raise ValueError("The violin returned silence. Check the note range and patch.")
+                tracks.append(np.asarray(v_audio, dtype=np.float32))
+            if mode != "lead" and have_guitar and backing > 0.02:
+                g_msgs, g_dur = build_guitar_midi_events(plan, include_lead=False, include_chords=True, backing_scale=backing * 2.1)
+                with self.locks["guitar"]:
+                    g_audio = self.plugins["guitar"](g_msgs, duration=g_dur, sample_rate=SR, num_channels=2)
+                tracks.append(np.asarray(g_audio, dtype=np.float32) * 0.72)
+        else:
+            g_msgs, g_dur = build_guitar_midi_events(
+                plan,
+                include_lead=(mode != "chords"),
+                include_chords=(mode != "lead" and backing > 0.02),
+                backing_scale=max(0.35, min(1.0, backing * 2.2)),
+            )
+            with self.locks["guitar"]:
+                g_audio = self.plugins["guitar"](g_msgs, duration=g_dur, sample_rate=SR, num_channels=2)
+            tracks.append(np.asarray(g_audio, dtype=np.float32))
+
+        # An exact beat boundary matters at a tempo change. Avoid wrapping the
+        # final note of the phrase onto its very first attack.
+        frames = round((end - start) * 60 / bpm * SR)
+        mix = np.zeros((2, frames), dtype=np.float32)
+        for track in tracks:
+            mix[:, :track.shape[1]] += track[:, :frames]
+        fade = min(frames, round(.012 * SR))
+        mix[:, -fade:] *= np.linspace(1, 0, fade, dtype=np.float32)
+        if not np.isfinite(mix).all():
+            raise ValueError("Instrument returned invalid audio.")
+        payload = encode_mp3(mix)
+        content_type = "audio/mpeg" if payload[:3] == b"ID3" or payload[:2] in (b"\xff\xfb", b"\xff\xf3", b"\xff\xf2") else "audio/wav"
+        if content_type == "audio/mpeg":
+            with tempfile.NamedTemporaryFile(dir=CACHE_DIR, delete=False) as f:
+                f.write(payload)
+            Path(f.name).replace(cached_mp3)
+        return payload, content_type
+
+
+def serve(port: int, plugin_override: str = "", host: str = "127.0.0.1") -> None:
+    engine = StudioEngine(plugin_override)
+    voices = engine.available_voices()
+    if not voices:
+        raise SystemExit(
+            f"No saved plugin states found in {STATE_DIR}.\n"
+            "Run once:\n"
+            "  uv run --with pedalboard --with mido --with numpy python3 server/studio-bridge.py --setup guitar\n"
+            "  uv run --with pedalboard --with mido --with numpy python3 server/studio-bridge.py --setup violin"
+        )
+
+    class Handler(BaseHTTPRequestHandler):
+        def _cors(self):
+            self.send_header("Access-Control-Allow-Origin", "*")
+            self.send_header("Access-Control-Allow-Headers", "Content-Type, Authorization")
+            self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+
+        def do_OPTIONS(self):
+            self.send_response(204)
+            self._cors()
+            self.end_headers()
+
+        def do_GET(self):
+            if self.path.split("?")[0] == "/health":
+                body = json.dumps({"ok": True, "voices": voices, "profile": engine.profile,
+                                   "bovo": engine.meta.get("violin", {}).get("bovo", False)}).encode("utf-8")
+                self.send_response(200)
+                self._cors()
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
+            self.send_response(404)
+            self.end_headers()
+
+        def do_POST(self):
+            if self.path.split("?")[0] != "/render":
+                self.send_response(404)
+                self.end_headers()
+                return
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+                if not 0 < length <= 512 * 1024:
+                    self.send_error(413)
+                    return
+                plan = json.loads(self.rfile.read(length))
+                if not isinstance(plan, dict):
+                    raise ValueError("Expected a practice plan.")
+                audio_bytes, ctype = engine.render_plan(plan)
+            except Exception as exc:
+                self.send_response(400 if isinstance(exc, (KeyError, TypeError, ValueError)) else 500)
+                self._cors()
+                self.end_headers()
+                self.wfile.write(str(exc).encode("utf-8"))
+                return
+            self.send_response(200)
+            self._cors()
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(audio_bytes)))
+            self.end_headers()
+            self.wfile.write(audio_bytes)
+
+        def log_message(self, fmt, *args):
+            print(f"[studio-bridge] {fmt % args}", flush=True)
+
+    print(f"\nStringwork Studio Bridge ready on http://{host}:{port} (voices: {', '.join(voices)})", flush=True)
+    ThreadingHTTPServer((host, port), Handler).serve_forever()
+
+
+def test_render(plugin_override: str = "") -> None:
+    engine = StudioEngine(plugin_override)
+    out_dir = Path.cwd() / "studio-renders"
+    out_dir.mkdir(exist_ok=True)
+
+    if "guitar" in engine.available_voices():
+        sample_plan = {
+            "voice": "guitar",
+            "mode": "lead",
+            "tempo": 72,
+            "beats": 4,
+            "loop": [0, 20],
+            "spans": [],
+            "notes": [
+                {"at": 0, "d": 3.5, "spots": [{"s": 1, "f": 0}], "ring": True, "vel": 0.62},
+                {"at": 0, "d": 1.5, "spots": [{"s": 3, "f": 6}, {"s": 5, "f": 5}], "vel": 0.76},
+                {"at": 1.5, "d": 0.5, "spots": [{"s": 5, "f": 7}], "how": "hammer", "vel": 0.68},
+                {"at": 2, "d": 1, "spots": [{"s": 5, "f": 5}], "how": "pull", "vel": 0.65},
+                {"at": 3, "d": 1, "spots": [{"s": 3, "f": 4}, {"s": 5, "f": 4}], "vel": 0.72},
+                {"at": 4, "d": 3.5, "spots": [{"s": 0, "f": 4}], "ring": True, "vel": 0.60},
+                {"at": 4, "d": 1, "spots": [{"s": 3, "f": 4}, {"s": 5, "f": 4}], "vel": 0.74},
+                {"at": 5, "d": 0.5, "spots": [{"s": 3, "f": 6}, {"s": 5, "f": 5}], "how": "slide", "vel": 0.68},
+                {"at": 5.5, "d": 0.5, "spots": [{"s": 3, "f": 4}, {"s": 5, "f": 4}], "how": "slide", "vel": 0.64},
+                {"at": 6, "d": 1, "spots": [{"s": 2, "f": 6}, {"s": 4, "f": 5}], "vel": 0.70},
+                {"at": 7, "d": 1, "spots": [{"s": 4, "f": 7}], "how": "slide", "vel": 0.74},
+                {"at": 8, "d": 3.5, "spots": [{"s": 0, "f": 2}], "ring": True, "vel": 0.60},
+                {"at": 8, "d": 1.5, "spots": [{"s": 3, "f": 2}, {"s": 5, "f": 0}], "ring": True, "vel": 0.74},
+                {"at": 9.5, "d": 0.5, "spots": [{"s": 4, "f": 2}], "vel": 0.68},
+                {"at": 10, "d": 1, "spots": [{"s": 4, "f": 0}], "how": "pull", "ring": True, "vel": 0.64},
+                {"at": 12, "d": 3.5, "spots": [{"s": 2, "f": 0}], "ring": True, "vel": 0.62},
+                {"at": 12, "d": 1, "spots": [{"s": 3, "f": 2}, {"s": 5, "f": 0}], "ring": True, "vel": 0.74},
+                {"at": 13, "d": 1, "spots": [{"s": 5, "f": 2}], "how": "hammer", "vel": 0.74},
+                {"at": 14, "d": 1, "spots": [{"s": 5, "f": 0}], "how": "pull", "vel": 0.67},
+                {"at": 16, "d": 3.5, "spots": [{"s": 1, "f": 0}, {"s": 3, "f": 2}, {"s": 4, "f": 2}, {"s": 5, "f": 0}], "ring": True, "vel": 0.72},
+            ],
+        }
+        data, mime = engine.render_plan(sample_plan)
+        p = out_dir / ("test_guitar.mp3" if mime == "audio/mpeg" else "test_guitar.wav")
+        p.write_bytes(data)
+        print(f"Rendered {p}")
+
+    if "violin" in engine.available_voices():
+        fiddle_plan = {
+            "voice": "violin",
+            "mode": "lead",
+            "tempo": 92,
+            "beats": 4,
+            "loop": [0, 16],
+            "spans": [],
+            "notes": [
+                {"at": 0, "d": 0.5, "spots": [{"s": 5, "f": 0}], "vel": 0.68},
+                {"at": 0.5, "d": 0.5, "spots": [{"s": 5, "f": 2}], "vel": 0.72},
+                {"at": 1, "d": 1.5, "spots": [{"s": 5, "f": 5}], "vel": 0.80},
+                {"at": 2.5, "d": 0.5, "spots": [{"s": 5, "f": 7}], "vel": 0.74},
+                {"at": 3, "d": 0.5, "spots": [{"s": 5, "f": 9}], "vel": 0.82},
+                {"at": 3.5, "d": 0.5, "spots": [{"s": 5, "f": 7}], "vel": 0.74},
+                {"at": 4, "d": 1, "spots": [{"s": 5, "f": 5}], "vel": 0.78},
+                {"at": 5, "d": 1.5, "spots": [{"s": 5, "f": 2}], "vel": 0.82},
+                {"at": 6.5, "d": 0.5, "spots": [{"s": 4, "f": 3}], "vel": 0.70},
+                {"at": 7, "d": 0.5, "spots": [{"s": 4, "f": 5}], "vel": 0.73},
+                {"at": 7.5, "d": 0.5, "spots": [{"s": 5, "f": 2}], "vel": 0.76},
+                {"at": 8, "d": 1, "spots": [{"s": 5, "f": 4}], "vel": 0.80},
+                {"at": 9, "d": 0.5, "spots": [{"s": 5, "f": 7}], "vel": 0.78},
+                {"at": 9.5, "d": 1, "spots": [{"s": 5, "f": 12}], "vel": 0.84},
+                {"at": 10.5, "d": 0.5, "spots": [{"s": 5, "f": 10}], "vel": 0.76},
+                {"at": 11, "d": 0.5, "spots": [{"s": 5, "f": 7}], "vel": 0.74},
+                {"at": 11.5, "d": 0.5, "spots": [{"s": 5, "f": 4}], "vel": 0.72},
+                {"at": 12, "d": 3.5, "spots": [{"s": 4, "f": 5}, {"s": 5, "f": 5}], "vel": 0.80},
+            ],
+        }
+        data, mime = engine.render_plan(fiddle_plan)
+        p = out_dir / ("test_violin.mp3" if mime == "audio/mpeg" else "test_violin.wav")
+        p.write_bytes(data)
+        print(f"Rendered {p}")
+
+
+def main():
+    p = argparse.ArgumentParser(description="Stringwork Studio Render Bridge (Kontakt Player / DecentSampler)")
+    p.add_argument("--setup", choices=["guitar", "violin"], help="Open plugin GUI once to save voice state")
+    p.add_argument("--setup-bovo", action="store_true", help="Use Bovo Violin in Assisted mode")
+    p.add_argument("--serve", action="store_true", help="Start headless dual-voice HTTP render bridge")
+    p.add_argument("--test-render", action="store_true", help="Render starter guitar & violin phrases to ./studio-renders/")
+    p.add_argument("--plugin", default="", help="Optional explicit path to Kontakt .component/.vst3 or DecentSampler")
+    p.add_argument("--host", default="127.0.0.1", help="Bind address, defaults to this Mac only")
+    p.add_argument("--port", type=int, default=8787)
+    args = p.parse_args()
+
+    if args.setup_bovo:
+        setup_bovo()
+    elif args.setup:
+        run_setup(args.setup, find_plugin(args.plugin))
+    elif args.test_render:
+        test_render(args.plugin)
+    elif args.serve:
+        serve(args.port, args.plugin, args.host)
+    else:
+        p.print_help()
+
+
+if __name__ == "__main__":
+    main()
