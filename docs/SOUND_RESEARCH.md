@@ -2,11 +2,15 @@
 
 ## Picked and fingerstyle nylon
 
-[Meta Nylon Guitar](https://github.com/facebookincubator/Meta-open-sound/blob/main/systems/instruments/meta-nylon-guitar/README.md) includes a fingerstyle layer and two picked layers. Stringwork uses Vel02Pick and Vel01Finger across all six strings. It plays the recording for the actual string and fret in the tab, including different recordings when a pitch can be played in two positions. Changing speed moves attacks and releases, without changing the recorded pitch.
+[Meta Nylon Guitar](https://github.com/facebookincubator/Meta-open-sound/blob/main/systems/instruments/meta-nylon-guitar/README.md) includes a fingerstyle layer and two picked layers. Stringwork uses Vel02Pick and Vel01Finger across all six strings. It plays the recording for the actual string and fret in the tab, including different recordings when a pitch can be played in two positions. Changing speed moves attacks and releases without changing tuning.
+
+The recordings vary in pitch. In *Late Turn*, for example, the E and F♯ on the B string were about 19 and 21 cents flat early in the notes. The player applies a fixed correction for each measured recording relative to A4 = 440 Hz. The same correction applies to previews, chords and loops at every tempo. No processing is needed while loading the samples on the iPad.
 
 The [instrument license](https://github.com/facebookincubator/Meta-open-sound/blob/main/README.md#license) is CC0. The original license is also in `public/audio/fingerstyle/LICENSE`. Each bank contains 108 isolated notes, frets 0–17. Acoustic fingering is limited to fret 12. Each layer uses one take per string and fret. Slurs use changes in attack and level. There are no sampled slide transitions or alternate takes on repeated notes. Technical checks do not establish listener approval.
 
-To rebuild, download the WAV ZIP from [Meta Nylon v1.0.1](https://github.com/facebookincubator/Meta-open-sound/releases/tag/meta-nylon-guitar-v1.0.1). The archive used here has SHA-256 `3bf96ab82c6577077135210fe1c8696dbb98a562bff2dafe0fe9cf8ba56ca0dc`. Run `python3 scripts/prepare-nylon.py PATH_TO_ZIP picked` and repeat with `fingerstyle` in place of `picked` with NumPy, SciPy and ffmpeg installed. This checks each source file against the archive manifest, trims leading silence, partially balances attack levels, and encodes stereo MP3s at 48 kHz. Rebuild the app afterwards.
+To rebuild, download the WAV ZIP from [Meta Nylon v1.0.1](https://github.com/facebookincubator/Meta-open-sound/releases/tag/meta-nylon-guitar-v1.0.1). The archive used here has SHA-256 `3bf96ab82c6577077135210fe1c8696dbb98a562bff2dafe0fe9cf8ba56ca0dc`. Run `python3 scripts/prepare-nylon.py PATH_TO_ZIP picked` and repeat with `fingerstyle` in place of `picked` with NumPy, SciPy and ffmpeg installed. This checks each source file against the archive manifest, trims leading silence, partially balances attack levels, and encodes stereo MP3s at 48 kHz.
+
+Run `python3 scripts/prepare-nylon.py --tuning` on both completed banks, then rebuild. It measures the fundamental in four windows after the attack and checks that at least one overtone supports the result. It leaves small errors, unstable pitches and ambiguous readings unchanged. Inspect `src/audio/nylon-tuning.ts` if replacing any recordings.
 
 ## Clean electric
 

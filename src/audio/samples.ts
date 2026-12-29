@@ -1,5 +1,6 @@
 import { OPEN, pitch } from '../core/theory';
 import type { Spot, VoiceId } from '../core/types';
+import { nylonTuning } from './nylon-tuning';
 
 // Embed the three guitar banks in the portable build because file:// pages
 // cannot fetch adjacent samples in most browsers.
@@ -42,6 +43,14 @@ export function guitarAsset(voice: SampledGuitar, sp: Spot, velocity: number, ta
     return 'electric/' + pitch(sp) + '-' + layer + '-' + (1 + take % 2);
   }
   return voice + '/' + sp.s + '-' + sp.f;
+}
+
+/** The same written pitch can have a different tuning error on another string. */
+export function tuningCents(asset?: string): number {
+  const match = asset?.match(/^(picked|fingerstyle)\/(\d)-(\d+)$/);
+  if (!match) return 0;
+  const bank = match[1] === 'picked' ? nylonTuning.picked : nylonTuning.fingerstyle;
+  return bank[Number(match[2])]?.[Number(match[3])] ?? 0;
 }
 
 // Only decode the notes the player will hear. Never change pitch to make up

@@ -1,4 +1,4 @@
-import { fingerPosition, guitarSample, loadGuitarNotes, sampleBytes, trimGuitarNotes, isSampledGuitar, guitarAsset, type SampledGuitar } from './samples';
+import { fingerPosition, guitarSample, loadGuitarNotes, sampleBytes, trimGuitarNotes, isSampledGuitar, guitarAsset, tuningCents, type SampledGuitar } from './samples';
 import { chordTones, mod12, pitch } from '../core/theory';
 import type { Articulation, NoteEvent, PlayMode, SoundConfig, Span, VoiceId } from '../core/types';
 
@@ -324,7 +324,9 @@ function triggerPluck(
     }
   }
 
-  const src = new AudioBufferSourceNode(ctx, { buffer: pick.buffer, playbackRate: pick.rate });
+  const src = new AudioBufferSourceNode(ctx, {
+    buffer: pick.buffer, playbackRate: pick.rate, detune: tuningCents(asset),
+  });
   const filter = new BiquadFilterNode(ctx, { type: 'lowpass', Q: 0.55 });
   const panner = new StereoPannerNode(ctx, {
     pan: stringIdx >= 0 ? -0.18 + (stringIdx / 5) * 0.36 : 0,

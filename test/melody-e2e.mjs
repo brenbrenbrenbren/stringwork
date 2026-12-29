@@ -31,13 +31,13 @@ await page.addInitScript(() => {
   const start = AudioBufferSourceNode.prototype.start;
   window.attacks = [];
   AudioBufferSourceNode.prototype.start = function(time, ...args) {
-    window.attacks.push(time);
+    window.attacks.push({ time, cents: this.detune.value });
     return start.call(this, time, ...args);
   };
 });
 const firstAttack = async () => {
   await page.waitForFunction(() => window.attacks.length > 0);
-  return page.evaluate(() => window.attacks.filter(t => Math.abs(t - window.attacks[0]) < 0.05).length);
+  return page.evaluate(() => window.attacks.filter(a => Math.abs(a.time - window.attacks[0].time) < 0.05).length);
 };
 try {
   await page.goto(url);
@@ -52,9 +52,11 @@ try {
   await snapshot('melody');
   await tap('play');
   assert.equal(await firstAttack(), 1);
+  assert.equal(await page.evaluate(() => window.attacks[0].cents), 17);
   await page.evaluate(() => { window.attacks = []; });
   await toggle();
   assert.equal(await firstAttack(), 3);
+  assert.deepEqual(await page.evaluate(() => window.attacks.slice(0, 3).map(a => a.cents)), [0, 0, 17]);
   assert.equal(await button('play').innerText(), 'Stop');
   await tap('play');
   const full = await frets();

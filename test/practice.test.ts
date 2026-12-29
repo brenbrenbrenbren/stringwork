@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { writeMidi } from 'midi-file';
 import { existsSync } from 'node:fs';
 import { detectMelody, melodyText } from '../src/audio/transcribe';
-import { fingerPosition, guitarAsset } from '../src/audio/samples';
+import { fingerPosition, guitarAsset, tuningCents } from '../src/audio/samples';
+import { nylonTuning } from '../src/audio/nylon-tuning';
 import { hasHarmony, melodyBars, practicePass, type PracticeRun } from '../src/core/practice';
 import { exportLine, importLine, importMidi } from '../src/core/import';
 import { STARTER_REPERTOIRE } from '../src/core/repertoire';
@@ -75,6 +76,21 @@ describe('Private device transfers', () => {
 });
 
 describe('Playing a line', () => {
+  it('calibrates the recording on each string independently of pitch, key and tempo', () => {
+    for (const rows of Object.values(nylonTuning)) {
+      expect(rows).toHaveLength(6);
+      for (const row of rows) {
+        expect(row).toHaveLength(18);
+        expect(row.every(c => Number.isInteger(c) && Math.abs(c) <= 35)).toBe(true);
+      }
+    }
+    // E4 on the B string and open high E, then F#4 in the same two positions.
+    expect([5,7].map(f => tuningCents('picked/4-' + f))).toEqual([18,22]);
+    expect([0,2].map(f => tuningCents('picked/5-' + f))).toEqual([3,6]);
+    expect(tuningCents('fingerstyle/4-5')).toBe(20);
+    expect(tuningCents('electric/64-p-1')).toBe(0);
+    expect(tuningCents()).toBe(0);
+  });
   it('ramps one step at a time and stays at the written tempo', () => {
     expect([0,1,2,9,10,11,100].map(i => practicePass(base, i)?.speed)).toEqual([50,55,60,95,100,100,100]);
     expect(practicePass({...base, ramp:false, start:112}, 15)?.speed).toBe(112);
