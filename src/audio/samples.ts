@@ -1,8 +1,8 @@
 import { OPEN, pitch } from '../core/theory';
 import type { Spot, VoiceId } from '../core/types';
 
-// The portable build embeds the same assets as the hosted app, including the
-// original banks. file:// cannot fetch adjacent samples in most browsers.
+// Embed the three guitar banks in the portable build because file:// pages
+// cannot fetch adjacent samples in most browsers.
 declare global {
   interface Window { stringworkAudio?: Record<string, string> }
 }

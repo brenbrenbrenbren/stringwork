@@ -18,14 +18,20 @@ Render quick local audition clips of Stringwork's starter phrases once setup is 
 """
 import argparse
 import hashlib
+import ipaddress
 import io
 import json
 import math
+import queue
+import secrets
+import sys
 import subprocess
 import tempfile
 import threading
 import wave
+from concurrent.futures import Future
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.cookies import SimpleCookie
 from pathlib import Path
 
 OPEN_MIDI = [40, 45, 50, 55, 59, 64]
@@ -438,7 +444,11 @@ class StudioEngine:
         return payload, content_type
 
 
-def serve(port: int, plugin_override: str = "", host: str = "127.0.0.1") -> None:
+def serve(port: int, plugin_override: str = "", host: str = "127.0.0.1",
+          player: bool = False, open_player: bool = False) -> None:
+    if player and not any(ipaddress.ip_address(host) in ipaddress.ip_network(net)
+                          for net in ("127.0.0.0/8", "192.168.0.0/16", "10.0.0.0/8", "172.16.0.0/12")):
+        raise SystemExit("Choose a private Wi-Fi address or 127.0.0.1.")
     engine = StudioEngine(plugin_override)
     voices = engine.available_voices()
     if not voices:
@@ -449,18 +459,87 @@ def serve(port: int, plugin_override: str = "", host: str = "127.0.0.1") -> None
             "  uv run --with pedalboard --with mido --with numpy python3 server/studio-bridge.py --setup violin"
         )
 
+    if player:
+        if not engine.meta.get("violin", {}).get("bovo"):
+            raise SystemExit("Set up Bovo Violin with --setup-bovo first.")
+        voices = ["violin"]
+        app = (Path(__file__).resolve().parents[1] / "dist/Stringwork.html").read_bytes()
+        invite = secrets.token_urlsafe(24)
+        session = secrets.token_urlsafe(32)
+
+    # VST3 reset and patch initialization must run on the thread that loaded
+    # the plugin. Keep browser connections concurrent and serialize only renders.
+    jobs = queue.Queue(maxsize=8)
+
+    class StudioServer(ThreadingHTTPServer):
+        def service_actions(self):
+            try:
+                plan, result = jobs.get_nowait()
+            except queue.Empty:
+                return
+            if not result.set_running_or_notify_cancel():
+                return
+            try:
+                result.set_result(engine.render_plan(plan))
+            except Exception as exc:
+                result.set_exception(exc)
+
     class Handler(BaseHTTPRequestHandler):
         def _cors(self):
+            if player:
+                self.send_header("Cache-Control", "no-store")
+                # Keep the invitation out of request headers. The player page
+                # itself needs its same-origin POST origin for render requests.
+                self.send_header("Referrer-Policy", "same-origin" if self.path == "/" else "no-referrer")
+                self.send_header("X-Frame-Options", "DENY")
+                self.send_header("X-Content-Type-Options", "nosniff")
+                return
             self.send_header("Access-Control-Allow-Origin", "*")
             self.send_header("Access-Control-Allow-Headers", "Content-Type, Authorization")
             self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
 
+        def _allowed(self):
+            # A session is issued only via the QR/link displayed on this Mac.
+            # It expires on restart and is never part of a preference backup.
+            if not player:
+                return True
+            if self.headers.get("Host") != address:
+                self.send_error(403)
+                return False
+            if self.command == "GET" and self.path == "/join/" + invite:
+                self.send_response(303)
+                self._cors()
+                self.send_header("Set-Cookie", f"swplayer={session}; Path=/; HttpOnly; SameSite=Lax")
+                self.send_header("Location", "/#bovo")
+                self.end_headers()
+                return False
+            cookie = SimpleCookie()
+            cookie.load(self.headers.get("Cookie", ""))
+            if ("swplayer" not in cookie or cookie["swplayer"].value != session or
+                    (self.command == "POST" and self.headers.get("Origin") != "http://" + address)):
+                self.send_error(403, "Scan the current code from the Mac.")
+                return False
+            return True
+
         def do_OPTIONS(self):
+            if player:
+                self.send_error(405)
+                return
             self.send_response(204)
             self._cors()
             self.end_headers()
 
         def do_GET(self):
+            if not self._allowed():
+                return
+            if player and self.path == "/":
+                self.send_response(200)
+                self._cors()
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Length", str(len(app)))
+                self.end_headers()
+                self.wfile.write(app)
+                return
             if self.path.split("?")[0] == "/health":
                 body = json.dumps({"ok": True, "voices": voices, "profile": engine.profile,
                                    "bovo": engine.meta.get("violin", {}).get("bovo", False)}).encode("utf-8")
@@ -475,6 +554,8 @@ def serve(port: int, plugin_override: str = "", host: str = "127.0.0.1") -> None
             self.end_headers()
 
         def do_POST(self):
+            if not self._allowed():
+                return
             if self.path.split("?")[0] != "/render":
                 self.send_response(404)
                 self.end_headers()
@@ -487,12 +568,25 @@ def serve(port: int, plugin_override: str = "", host: str = "127.0.0.1") -> None
                 plan = json.loads(self.rfile.read(length))
                 if not isinstance(plan, dict):
                     raise ValueError("Expected a practice plan.")
-                audio_bytes, ctype = engine.render_plan(plan)
+                if player and (plan.get("voice") != "violin" or plan.get("mode") != "lead"):
+                    raise ValueError("Choose a Bovo violin line.")
+                result = Future()
+                jobs.put_nowait((plan, result))
+                audio_bytes, ctype = result.result(timeout=60)
+            except queue.Full:
+                self.send_error(503, "Studio is busy. Try again shortly.")
+                return
             except Exception as exc:
-                self.send_response(400 if isinstance(exc, (KeyError, TypeError, ValueError)) else 500)
+                client_error = isinstance(exc, (KeyError, TypeError, ValueError))
+                if not client_error:
+                    print(f"Instrument error: {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
+                message = (str(exc) if client_error else "Instrument error. Check the Mac window.").encode()
+                self.send_response(400 if client_error else 500)
                 self._cors()
+                self.send_header("Content-Type", "text/plain; charset=utf-8")
+                self.send_header("Content-Length", str(len(message)))
                 self.end_headers()
-                self.wfile.write(str(exc).encode("utf-8"))
+                self.wfile.write(message)
                 return
             self.send_response(200)
             self._cors()
@@ -502,10 +596,29 @@ def serve(port: int, plugin_override: str = "", host: str = "127.0.0.1") -> None
             self.wfile.write(audio_bytes)
 
         def log_message(self, fmt, *args):
-            print(f"[studio-bridge] {fmt % args}", flush=True)
+            if not player:
+                print(f"[studio-bridge] {fmt % args}", flush=True)
 
-    print(f"\nStringwork Studio Bridge ready on http://{host}:{port} (voices: {', '.join(voices)})", flush=True)
-    ThreadingHTTPServer((host, port), Handler).serve_forever()
+    with StudioServer((host, port), Handler) as server:
+        address = f"{host}:{server.server_port}"
+        if player:
+            url = "http://" + address + "/join/" + invite
+            if not host.startswith("127."):
+                print("\nScan with the iPad on the same trusted Wi-Fi. Keep this code private.", flush=True)
+                subprocess.run(["node", "-e",
+                                "require('qrcode-terminal').generate(require('fs').readFileSync(0,'utf8'),"
+                                "{small:true}, art=>console.log('\\x1b[97;40m'+art+'\\x1b[0m'))"],
+                               input=url, text=True, cwd=Path(__file__).resolve().parents[1])
+            print(f"\nStringwork • Bovo Violin\n{url}\nPress Control-C to stop.\n", flush=True)
+            if open_player:
+                import webbrowser
+                webbrowser.open(url)
+        else:
+            print(f"\nStringwork Studio Bridge ready on http://{address} (voices: {', '.join(voices)})", flush=True)
+        try:
+            server.serve_forever(poll_interval=.025)
+        except KeyboardInterrupt:
+            pass
 
 
 def test_render(plugin_override: str = "") -> None:
@@ -589,6 +702,8 @@ def main():
     p.add_argument("--setup", choices=["guitar", "violin"], help="Open plugin GUI once to save voice state")
     p.add_argument("--setup-bovo", action="store_true", help="Use Bovo Violin in Assisted mode")
     p.add_argument("--serve", action="store_true", help="Start headless dual-voice HTTP render bridge")
+    p.add_argument("--player", action="store_true", help="Serve a session-only Bovo player with the built app")
+    p.add_argument("--open-player", action="store_true", help="Open the private player in the default browser")
     p.add_argument("--test-render", action="store_true", help="Render starter guitar & violin phrases to ./studio-renders/")
     p.add_argument("--plugin", default="", help="Optional explicit path to Kontakt .component/.vst3 or DecentSampler")
     p.add_argument("--host", default="127.0.0.1", help="Bind address, defaults to this Mac only")
@@ -601,8 +716,8 @@ def main():
         run_setup(args.setup, find_plugin(args.plugin))
     elif args.test_render:
         test_render(args.plugin)
-    elif args.serve:
-        serve(args.port, args.plugin, args.host)
+    elif args.player or args.serve:
+        serve(args.port, args.plugin, args.host, args.player, args.open_player)
     else:
         p.print_help()
 

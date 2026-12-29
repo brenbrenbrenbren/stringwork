@@ -69,7 +69,8 @@ export function savePreferences(prefs: AppPreferences): boolean {
 }
 
 export function exportPrivateBackup(prefs: AppPreferences): string {
-  return JSON.stringify({ exportedAt: new Date().toISOString(), app: 'stringwork', data: prefs }, null, 2);
+  const sound = { ...prefs.sound, studioEndpoint: '', studioToken: '' };
+  return JSON.stringify({ exportedAt: new Date().toISOString(), app: 'stringwork', data: { ...prefs, sound } }, null, 2);
 }
 
 export function importPrivateBackup(jsonText: string): AppPreferences {
@@ -79,7 +80,7 @@ export function importPrivateBackup(jsonText: string): AppPreferences {
   return {
     ...base,
     ...data,
-    sound: { ...base.sound, ...(data.sound ?? {}) },
+    sound: { ...base.sound, ...(data.sound ?? {}), studioEndpoint: '', studioToken: '' },
     footswitch: { ...base.footswitch, ...(data.footswitch ?? {}) },
   };
 }

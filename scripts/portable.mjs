@@ -4,7 +4,7 @@ import { join } from 'node:path';
 
 const read = (path, encoding = 'utf8') => readFileSync(join('dist', path), encoding);
 let html = read('index.html');
-const files = readdirSync('dist/audio', {recursive: true}).filter(f => /\.(mp3|json)$/.test(f));
+const files = readdirSync('dist/audio', {recursive: true}).filter(f => /^(picked|fingerstyle|electric)\/[^/]+\.mp3$/.test(f));
 const audio = Object.fromEntries(files.map(f => ['audio/' + f, read('audio/' + f, 'base64')]));
 const script = read(html.match(/<script [^>]*src="(.+?\.js)"/)[1]).replace(/\/\/# sourceMappingURL=.*$/m, '');
 const css = read(html.match(/href="(.*?\.css)"/)[1])

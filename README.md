@@ -9,13 +9,14 @@ An iPad-first guitar practice app. Pieces store timed notes and fingerings. Chan
 - **Sound** — Tap the instrument name for picked nylon, clean electric or fingerstyle nylon. The switch keeps the notes and tempo. Discover plays just the line until you turn on Chords. The web player loads individual recorded notes as needed.
 - **Mac** — Open `dist/Stringwork.html` after building for a single-file copy with instruments and fonts. The `#listen` address still opens the fingerstyle example.
 - **Optional local Wi-Fi copy** — On the Mac, double-click `Start on iPad.command` and scan the QR code on the same trusted Wi-Fi. Leave the Terminal window open for page reloads. Control-C stops sharing. The launcher serves just the built player on port 4176. Anyone who can reach that port can load the player.
-- **Storage** — Keep using the same address and browser. Mac, iPad, file and web addresses have separate storage. Use Sound → Export Private Backup to move your lines and progress. The backup can contain connection settings. Store it privately. Live microphone recording requires a secure context such as HTTPS or localhost. You can open existing recordings over local Wi-Fi.
+- **Optional Bovo violin** — After [Mac plugin setup](docs/SOUND_RESEARCH.md), double-click `Start Bovo.command`. The Mac opens a separate player. On the same trusted private Wi-Fi, scan its QR code on the iPad. Leave the window open, then press Control-C to end the session. The private player has separate browser storage. The public site always works without the Mac.
+- **Storage** — Keep using the same address and browser. Mac, iPad, file and web addresses have separate storage. Use Sound → Export Private Backup to move your lines and progress. Backups omit studio connection credentials. Keep the musical content and ratings private. Live microphone recording requires a secure context such as HTTPS or localhost. You can open existing recordings over local Wi-Fi.
 
 ## Practice
 
 Tap **Start slow**, then **Play**. The initial setting is 50%. Adjust it with – or + while stopped. Each pass adds five percentage points up to 100%. In Take Turns, your reply gets the same tempo as the example. Stop returns to the chosen start. Clean and Miss register your own assessment. The automatic ramp gives no mastery credit.
 
-Tap a bar to loop it or a fret to edit it. Your edits are saved on this device. Editing a starter or transposition creates a separate copy. **Next →** also works with the right arrow on a keyboard or pedal. **Switch → Play hands-free from here** runs each piece three times, once around the list. In a saved repertoire with at least two pieces, start on a saved piece to play just that repertoire. The ramp restarts for each piece.
+Tap a bar to loop it or a fret to edit it. Your edits are saved on this device. Editing a starter or transposition creates a separate copy. **Next →** also works with the right arrow on a keyboard or pedal. **Switch → Play hands-free from here** runs each piece three times, once around the list. In a saved repertoire with at least two pieces, start on a saved piece to play just that repertoire. The ramp restarts for each piece. Passed and undecided lines stay out of automatic rotation. You can still pick one directly.
 
 ## Bring in music
 

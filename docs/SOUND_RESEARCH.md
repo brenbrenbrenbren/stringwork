@@ -27,6 +27,12 @@ These options are not bundled. The audition does not use commercial Soft Nylon o
 
 The public player only offers the three bundled guitars. In the local build, an installed [Bovo Violin](https://bovo.ai/instruments/violin) VST3 can play the lead. The [Bovo manual](https://bovo.ai/instruments/violin/manual/print) describes its G3 minimum and Assisted controls. The bridge rejects lower notes to preserve the tab and pitch. Sustained strings can partly cover a short note, especially when crossing strings.
 
+Install the Bovo VST3 in `~/Library/Audio/Plug-Ins/VST3`. Build the app, then run `uv run --with pedalboard --with numpy --with mido python server/studio-bridge.py --setup-bovo` once. This saves the active violin patch on the Mac. Install ffmpeg for MP3 caching. Open `Start Bovo.command` for the Mac and iPad player. The session runs in the foreground on port 4177, on a private address if one is available, otherwise only on loopback. Only use trusted Wi-Fi. Local HTTP traffic is unencrypted. The QR code grants a browser session until the Mac player stops. The launcher offers only the player, health check and Bovo note rendering. To use just this Mac, run the same Python command with `--player --open-player` instead of `--setup-bovo`.
+
+Bovo uses the same guitar tab as the browser instruments. The private Discover queue and hands-free rotation skip lines outside the selected key's violin range. Switching to a guitar makes them available again. Picks and pull-offs guide short accents and slurs. The app keeps the original pitches. No plugin binaries, factory presets or studio renders are included in the web release.
+
+### Other local instruments
+
 For a compatible, installed AU or VST3 instrument, run the following from the repository. Select a patch in the editor and close it to save. Use `violin` instead of `guitar` for a violin patch.
 
 ```sh
@@ -38,4 +44,4 @@ In Sound → Mac studio, connect to `http://127.0.0.1:8787` from the Mac. For iP
 
 State and rendered audio stay under the user's local Stringwork application support directory. Saved browser takes use IndexedDB and depend on the server, patch profile, exact notes, mode, backing level and tempo. New keys, tempos and loop boundaries need a new render. Studio loops are limited to three minutes. Reconnect after changing patches. MIDI controller assignments, legato and polyphony depend on the selected plugin.
 
-`uv run --with pedalboard --with mido --with numpy python test/test_studio.py` tests message encoding, short double stops, timing and patch identity using a stand-in instrument. Browser tests use a simulated bridge. Neither test validates an actual commercial patch.
+`uv run --with pedalboard --with mido --with numpy python test/test_studio.py` tests message encoding, short double stops, timing and patch identity using a stand-in instrument. The general browser suite uses a simulated bridge. With Bovo installed, the optional `node test/bovo-e2e.mjs` test exercises actual local renders. Set `STUDIO_PYTHON` to the Python environment containing the bridge dependencies, or use `.local/venv/bin/python`. The test uses a temporary loopback server and does not open a LAN port.

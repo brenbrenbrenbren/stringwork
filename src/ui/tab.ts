@@ -29,12 +29,51 @@ function svgEl(tag: string, attrs: Record<string, string | number>, children: (N
   return el;
 }
 
+// Reserve room around each printed fret, then distribute the remaining space
+// by duration. The playhead, chord changes and tap targets all use this map.
+function fretSpacing(bar: Bar, start: number, beats: number) {
+  const radii = new Map([[start, 0], [start + beats, 0]]);
+  for (const n of bar.notes) {
+    const radius = n.spots.some(p => p.f >= 10) ? 12 : 9;
+    radii.set(n.at, Math.max(radii.get(n.at) ?? 0, radius));
+  }
+  const times = [...radii.keys()].sort((a, b) => a - b);
+  const gaps = times.slice(1).map((t, i) => ({
+    beats: t - times[i],
+    min: radii.get(times[i])! + radii.get(t)!,
+  }));
+  const minimum = gaps.reduce((sum, gap) => sum + gap.min, 0);
+  return {
+    minimum: minimum + 28,
+    layout(width: number) {
+      const inner = width - 28;
+      const spare = Math.max(0, inner - minimum);
+      const ideal = gaps.map(g => Math.max(0, g.beats * inner / beats - g.min));
+      const total = ideal.reduce((a, b) => a + b, 0);
+      const positions = [18];
+      gaps.forEach((g, i) => {
+        const room = total > 0 ? spare * ideal[i] / total : 0;
+        positions.push(positions[i] + g.min * Math.min(1, inner / minimum) + room);
+      });
+      return (time: number) => {
+        const right = times.findIndex(t => t >= time);
+        if (right < 0) return positions[positions.length - 1];
+        if (!right) return positions[0];
+        const left = right - 1;
+        const progress = (time - times[left]) / gaps[left].beats;
+        return positions[left] + progress * (positions[right] - positions[left]);
+      };
+    },
+  };
+}
+
 export class TabSheet {
   private svg = svgEl('svg', { class: 'tab-svg', role: 'img', 'aria-label': 'Guitar tablature' }) as SVGSVGElement;
   private playhead = svgEl('line', { class: 'tab-playhead', visibility: 'hidden' });
   private state: TabRenderState | null = null;
   private across = 2;
   private barWidth = 260;
+  private positions: Array<(time: number) => number> = [];
   private leftGutter = 24;
   private gap = 18;
   private headH = 54;
@@ -82,10 +121,7 @@ export class TabSheet {
     const bar = Math.max(0, Math.min(s.bars.length - 1, Math.floor(beat / s.beats + 1e-6)));
     const col = bar % this.across;
     const x0 = this.leftGutter + col * this.barWidth;
-    const padL = 18;
-    const padR = 10;
-    const localBeat = beat - bar * s.beats;
-    return x0 + padL + (localBeat / s.beats) * (this.barWidth - padL - padR);
+    return x0 + this.positions[bar](beat);
   }
 
   private stringY(barIndex: number, stringIdx: number): number {
@@ -126,12 +162,14 @@ export class TabSheet {
     if (!s || width < 40) return;
 
     const sparseFive = s.bars.length === 5 && s.bars.every(bar => bar.notes.length <= 7);
-    const minBarW = s.compact ? 162 : sparseFive ? 168 : 195;
+    const spacing = s.bars.map((bar, i) => fretSpacing(bar, i * s.beats, s.beats));
+    const minBarW = Math.max(s.compact ? 162 : sparseFive ? 168 : 195, ...spacing.map(b => b.minimum));
     const avail = width - this.leftGutter - 4;
     const candidates = s.bars.length === 5 ? [5, 4, 2, 1] : [4, 2, 1];
     this.across = candidates.find((cols) => cols <= s.bars.length && avail / cols >= minBarW) ?? 1;
     if (s.bars.length < this.across) this.across = Math.max(1, s.bars.length);
     this.barWidth = avail / this.across;
+    this.positions = spacing.map(b => b.layout(this.barWidth));
 
     const rows = Math.ceil(s.bars.length / this.across);
     const totalH = rows * this.rowH + 6;
@@ -233,9 +271,10 @@ export class TabSheet {
                   }),
                 );
               } else if (spotIdx === 0) {
-                const midX = (fromX + x) / 2;
+                const arcStart = sameRow ? this.beatX(prevNote.at) : fromX;
+                const midX = (arcStart + x) / 2;
                 nodes.push(
-                  svgEl('path', { class: 'tab-mark', d: `M${fromX - 2} ${y - 9} Q${midX} ${y - 18} ${x} ${y - 9}` }),
+                  svgEl('path', { class: 'tab-mark', d: `M${arcStart} ${y - 9} Q${midX} ${y - 18} ${x} ${y - 9}` }),
                   svgEl('text', { class: 'tab-art', x: midX, y: y - 16, 'text-anchor': 'middle' }, [
                     note.how === 'hammer' ? 'h' : 'p',
                   ]),
@@ -304,7 +343,7 @@ export class TabSheet {
 
   movePlayhead(beat: number | null): void {
     const s = this.state;
-    if (beat === null || !s) {
+    if (beat === null || !s || this.positions.length !== s.bars.length) {
       this.playhead.setAttribute('visibility', 'hidden');
       this.activeRow = -1;
       return;

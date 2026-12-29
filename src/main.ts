@@ -69,9 +69,15 @@ function availableVoices(settings: AppPreferences) {
     settings.sound.voice = 'picked';
   }
 }
+const bovoPlayer = localApp && location.protocol === 'http:' && location.hash === '#bovo';
 const audition = location.hash === '#listen';
 let prefs: AppPreferences = loadPreferences(audition);
 availableVoices(prefs);
+if (bovoPlayer) {
+  prefs.sound.studioEndpoint = location.origin;
+  prefs.sound.studioToken = '';
+  prefs.sound.voice = 'violin';
+}
 engine.setSoundConfig(prefs.sound);
 
 const initialHash = window.location.hash.replace('#', '');
@@ -138,6 +144,7 @@ function voiceLabel(v: VoiceId): string {
   if (v === 'electric') return 'Clean electric';
   if (v === 'fingerstyle') return 'Fingerstyle';
   if (v === 'studio') return 'Studio guitar';
+  if (v === 'violin' && bovoPlayer) return 'Bovo violin';
   if (v === 'violin') return prefs.sound.studioEndpoint ? 'Studio violin' : 'Solo violin';
   return v === 'steel' ? 'Steel guitar' : 'Nylon guitar';
 }
@@ -219,8 +226,20 @@ function makePlan() {
   };
 }
 
+function fitsViolin(lick: Lick): boolean {
+  const line = transposeLickToTonic(lick, prefs.homeTonic);
+  return line.bars.every(bar => bar.notes.every(note =>
+    note.spots.length <= 4 && note.spots.every(spot => pitch(spot) >= 55)));
+}
+
 function practiceList(): Lick[] {
-  const catalog = allCatalog();
+  const verdicts = new Map(prefs.swipes.map(s => [s.id, s.verdict]));
+  const catalog = allCatalog().filter(l => {
+    if (l.id === practiceOriginId) return true;
+    if (practiceVoice === 'violin' && !fitsViolin(l)) return false;
+    const shelf = prefs.progress[l.id]?.shelf;
+    return shelf !== 'later' && (shelf === 'repertoire' || shelf === 'favourite' || verdicts.get(l.id) !== 'pass');
+  });
   const saved = catalog.filter(l => ['repertoire','favourite'].includes(prefs.progress[l.id]?.shelf));
   const pool = saved.length >= 2 && saved.some(l => l.id === practiceOriginId) ? saved : catalog;
   return pool.some(l => l.id === practiceOriginId) ? pool : [practiceLick, ...pool];
@@ -450,7 +469,7 @@ function getDiscoverCards(): { lick: Lick; reason: string }[] {
   const catalog = discoverFilter === 'later'
     ? allCatalog().filter(l => prefs.progress[l.id]?.shelf === 'later')
     : [...STARTER_REPERTOIRE, ...moreLines];
-  const candidates = catalog.filter(l => !skipped.has(l.id));
+  const candidates = catalog.filter(l => !skipped.has(l.id) && (prefs.sound.voice !== 'violin' || fitsViolin(l)));
   return rankDiscoverFeed(candidates, prefs.tasteWeights,
     replayReviewed || discoverFilter === 'later' ? [] : prefs.swipes,
     discoverFilter === 'later' ? 'for-you' : discoverFilter);
@@ -515,7 +534,11 @@ function handleSwipe(lick: Lick, verdict: SwipeVerdict): void {
   skipped.add(lick.id);
 
   prefs.tasteWeights = updateTasteWeights(prefs.tasteWeights, lick.features, verdict, listened);
-  prefs.swipes = [...prefs.swipes.slice(-300), { id: lick.id, verdict, at: Date.now(), listenedSec: listened, features: lick.features }];
+  // Retain the latest starter ratings when old, one-off variations age out.
+  const history = prefs.swipes.filter(s => s.id !== lick.id);
+  const older = history.slice(0, -300).filter(s => STARTER_REPERTOIRE.some(l => l.id === s.id));
+  prefs.swipes = [...older, ...history.slice(-300),
+    { id: lick.id, verdict, at: Date.now(), listenedSec: listened, features: lick.features }];
 
   if (verdict === 'like' || verdict === 'favourite' || verdict === 'later') {
     if (lick.custom && !prefs.customLicks.some(l => l.id === lick.id)) prefs.customLicks = [structuredClone(lick), ...prefs.customLicks];
@@ -561,7 +584,7 @@ function openInPractice(lick: Lick, opts: { ear?: boolean; keyShift?: number } =
     persist();
   }
   if (!prefs.progress[lick.id]) {
-    prefs.progress[lick.id] = createProgress(lick.id, lick.custom ? 'repertoire' : 'practice');
+    prefs.progress[lick.id] = createProgress(lick.id, lick.custom && !moreLines.some(l => l.id === lick.id) ? 'repertoire' : 'practice');
     persist();
   }
   const shiftNow = shortestShift(practiceBaseKey.tonic, prefs.homeTonic);
@@ -667,7 +690,7 @@ function renderDiscover(stage: HTMLElement): void {
     const later = discoverFilter === 'later';
     stage.innerHTML = strip + `<div class="discover-card done-card">
       <h2 class="card-title">${later ? 'Nothing waiting for another listen' : 'You’ve reached the end of this set'}</h2>
-      <p class="card-sub">${later ? 'Choose Unsure on a line to come back to it here.' : repCount ? 'Your saved lines are ready in Repertoire.' : 'Try another set or write a line over your own chords.'}</p>
+      <p class="card-sub">${prefs.sound.voice === 'violin' ? 'Only lines within violin range appear here. Switch to guitar for lower notes.' : later ? 'Choose Unsure on a line to come back to it here.' : repCount ? 'Your saved lines are ready in Repertoire.' : 'Try another set or write a line over your own chords.'}</p>
       <div class="deck-group">
         ${later || discoverFilter !== 'for-you' ? '<button data-filter="for-you">For You</button>' : ''}
         ${discoverFilter === 'for-you' ? '<button class="primary" data-act="more-lines">Write six variations</button>' : ''}
@@ -708,7 +731,7 @@ function renderDiscover(stage: HTMLElement): void {
             <button data-act="card-speed" aria-pressed="${cardSpeedPct < 100}">${cardSpeedPct}%</button>
             <button data-act="card-backing" aria-pressed="${cardBacking}">Chords</button>
           </div>
-          <span class="card-reason">${feed.length === 1 ? 'Last in this set' : feed.length + ' left'}</span>
+          <span class="card-reason">${prefs.sound.voice === 'violin' ? feed.length + ' in violin range' : feed.length === 1 ? 'Last in this set' : feed.length + ' left'}</span>
         </div>
 
 
@@ -785,7 +808,7 @@ function wireCardSwipe(lick: Lick): void {
 }
 
 function renderPractice(stage: HTMLElement): void {
-  const prog = prefs.progress[practiceOriginId] ?? createProgress(practiceOriginId, 'repertoire');
+  const prog = prefs.progress[practiceOriginId] ?? createProgress(practiceOriginId, 'practice');
   const currentShift = shortestShift(practiceBaseKey.tonic, prefs.homeTonic);
   const mastered = isFullyMastered(prog);
   const list = practiceList();
@@ -1149,7 +1172,7 @@ function openSoundModal(): void {
       <label class="field-label" for="backing-vol">Chord backing level (${Math.round(s.backingLevel * 100)}%)</label>
       <input id="backing-vol" type="range" min="0" max="0.7" step="0.05" value="${s.backingLevel}" />
     </div>
-    ${localApp ? `<details class="sheet-section studio-controls" ${s.studioEndpoint ? 'open' : ''}>
+    ${localApp && !bovoPlayer ? `<details class="sheet-section studio-controls" ${s.studioEndpoint ? 'open' : ''}>
       <summary>Mac studio</summary>
       <p style="margin:0;font-size:13.5px;color:var(--ink-soft)">${esc(bridgeStatus)}</p>
       <div class="prompt-row">
@@ -1523,7 +1546,7 @@ document.addEventListener('click', async (e) => {
     case 'rep-miss': {
       const clean = act === 'rep-clean';
       const shiftNow = shortestShift(practiceBaseKey.tonic, prefs.homeTonic);
-      const prevProg = prefs.progress[practiceOriginId] ?? createProgress(practiceOriginId, 'repertoire');
+      const prevProg = prefs.progress[practiceOriginId] ?? createProgress(practiceOriginId, 'practice');
       const res = recordPracticeRep(prevProg, shiftNow, clean, practiceSpeedPct);
       prefs.progress[practiceOriginId] = res.next;
       persist();
@@ -1616,7 +1639,7 @@ document.addEventListener('click', async (e) => {
         persist();
         toast(`Connected Studio Bridge (${status.voices.join(', ')})`);
       } else {
-        if (!prefs.sound.studioEndpoint && prefs.sound.voice === 'studio') {
+        if (!prefs.sound.studioEndpoint && ['studio','violin'].includes(prefs.sound.voice)) {
           prefs.sound.voice = practiceVoice = 'fingerstyle';
           engine.setSoundConfig(prefs.sound);
           persist();
@@ -1757,6 +1780,10 @@ document.addEventListener('click', async (e) => {
         try {
           prefs = importPrivateBackup(await file.text());
           availableVoices(prefs);
+          if (bovoPlayer) {
+            prefs.sound.studioEndpoint = location.origin;
+            prefs.sound.studioToken = '';
+          }
           practiceVoice = prefs.sound.voice;
           retunePractice(prefs.homeTonic);
           retuneDraft(prefs.homeTonic);

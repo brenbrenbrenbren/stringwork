@@ -2,16 +2,35 @@ import { describe, expect, it } from 'vitest';
 import { writeMidi } from 'midi-file';
 import { existsSync } from 'node:fs';
 import { detectMelody, melodyText } from '../src/audio/transcribe';
-import { fingerPosition } from '../src/audio/samples';
+import { fingerPosition, guitarAsset } from '../src/audio/samples';
 import { practicePass, type PracticeRun } from '../src/core/practice';
 import { exportLine, importLine, importMidi } from '../src/core/import';
 import { STARTER_REPERTOIRE } from '../src/core/repertoire';
 import { OPEN, pitch, chordTones, spansOf, spanAt } from '../src/core/theory';
 import { transposeLickToTonic, interpretPlainRequest } from '../src/core/writer';
 import { createProgress, recordPracticeRep } from '../src/core/taste';
+import { defaultPreferences, exportPrivateBackup, importPrivateBackup } from '../src/ui/store';
 
 const base: PracticeRun = {start: 50, mode: 'lead', pieces: 1, ramp: true};
 const details = {title: 'Fragment', key: {tonic:9, minor:false}, tempo:80, beats:4 as const, chords:'A E'};
+describe('Private device transfers', () => {
+  it('preserves taste and practice while leaving studio access on the original device', () => {
+    const prefs = defaultPreferences();
+    prefs.tasteWeights = { 'skill:run': 2.3 };
+    prefs.progress['late-turn'] = createProgress('late-turn', 'favourite');
+    prefs.sound.studioEndpoint = 'http://studio.invalid';
+    prefs.sound.studioToken = 'test-placeholder';
+    const backup = exportPrivateBackup(prefs);
+    expect(backup).not.toContain('studio.invalid');
+    expect(backup).not.toContain('test-placeholder');
+    expect(prefs.sound.studioToken).toBe('test-placeholder');
+    const restored = importPrivateBackup(backup);
+    expect(restored.tasteWeights).toEqual(prefs.tasteWeights);
+    expect(restored.progress).toEqual(prefs.progress);
+    expect(importPrivateBackup(JSON.stringify(prefs)).sound.studioEndpoint).toBe('');
+  });
+});
+
 describe('Playing a line', () => {
   it('ramps one step at a time and stays at the written tempo', () => {
     expect([0,1,2,9,10,11,100].map(i => practicePass(base, i)?.speed)).toEqual([50,55,60,95,100,100,100]);
@@ -30,10 +49,23 @@ describe('Playing a line', () => {
   it('matches each physical string rather than substituting a nearby pitch', () => {
     for (let s = 0; s < 6; s++) for (let f = 0; f <= 17; f++) {
       expect(fingerPosition(OPEN[s] + f, s)).toEqual({s,f});
-      expect(existsSync('public/audio/fingerstyle/' + s + '-' + f + '.mp3')).toBe(true);
+      for (const voice of ['fingerstyle','picked'] as const) {
+        const asset = guitarAsset(voice, {s, f}, .8, 0);
+        expect(asset).toBe(voice + '/' + s + '-' + f);
+        expect(existsSync('public/audio/' + asset + '.mp3')).toBe(true);
+      }
     }
     expect(fingerPosition(64,4)).toEqual({s:4,f:5});
     expect(fingerPosition(64,-1)).toEqual({s:5,f:0});
+  });
+  it('has two alternating attacks at each dynamic for every electric guitar pitch', () => {
+    for (let midi = 40; midi <= 81; midi++) {
+      const spot = fingerPosition(midi, -1);
+      const assets = [.58, .76].flatMap(v => [0,1].map(t => guitarAsset('electric', spot, v, t)));
+      expect(new Set(assets).size).toBe(4);
+      for (const asset of assets) expect(existsSync('public/audio/' + asset + '.mp3')).toBe(true);
+      expect(guitarAsset('electric', spot, .58, 2)).toBe(assets[0]);
+    }
   });
   it('honors a specified tempo for a reel or a sparse hymn-like idea', () => {
     const reel = interpretPlainRequest('a reel over A D E at 112 bpm',details.key).lick!;
