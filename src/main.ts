@@ -121,13 +121,13 @@ let compareStage: 'idle' | 'original' | 'mine' = 'idle';
 
 // Write / Ask state
 let writePromptText = '';
-let writeChordText = 'A E/G# F#m7 Dadd9';
 let writeStyle: LineStyle = 'mix';
 let writeBusy: 1 | 2 | 3 = 2;
 let writeBeats: 3 | 4 = 4;
 let writeAcoustic = prefs.acousticDefault;
 let draftSource = STARTER_REPERTOIRE[0];
 let draftLick: Lick = transposeLickToTonic(structuredClone(draftSource), prefs.homeTonic);
+let writeChordText = writeChords(draftLick.chords, draftLick.key);
 
 let activeSheet: TabSheet | null = null;
 let toastTimer = 0;
@@ -405,13 +405,40 @@ function retuneDraft(tonic: number) {
   writeChordText = writeChords(draftLick.chords, draftLick.key);
 }
 
-function setGlobalTonic(newTonic: number): void {
+function practiceShift(): number {
+  return shortestShift(practiceBaseKey.tonic, practiceLick.key.tonic);
+}
+
+function tryPracticeKey(tonic: number): void {
+  retunePractice(mod12(tonic));
+  const shift = practiceShift();
+  const saved = prefs.progress[practiceOriginId]?.keys.find(k => k.shift === shift);
+  if (saved && !ramp) practiceSpeedPct = saved.tempoPct;
+  refreshAudio();
+  renderMain();
+}
+
+function homeKeyButton(line: Lick): string {
+  if (line.key.tonic === prefs.homeTonic) return '';
+  const name = keyName({ tonic: line.key.tonic, minor: false });
+  return `<button class="use-key" data-act="set-home-key">Set ${name} as home</button>`;
+}
+
+// Only the home roller, its shortcuts and the explicit "Set … as home" action
+// change the saved key. Tapping the current home brings just this line back.
+function setHomeTonic(newTonic: number): void {
   const t = mod12(newTonic);
-  if (t === prefs.homeTonic) return;
-  prefs.homeTonic = t;
-  retunePractice(t);
-  retuneDraft(t);
-  persist();
+  if (t !== prefs.homeTonic) {
+    prefs.homeTonic = t;
+    retunePractice(t);
+    retuneDraft(t);
+    persist();
+  } else if (view === 'practice' && practiceLick.key.tonic !== t) {
+    tryPracticeKey(t);
+    return;
+  } else if (view === 'write' && draftLick.key.tonic !== t) {
+    retuneDraft(t);
+  } else return;
   refreshAudio();
   renderMain();
   syncRollerVisual();
@@ -426,7 +453,7 @@ function buildRoller(): string {
     .flatMap(() => names)
     .map((label, idx) => `<span data-tonic="${idx % 12}" class="${idx % 12 === prefs.homeTonic ? 'on' : ''}">${label}</span>`)
     .join('');
-  return `<div class="roller-wrap"><span class="roller-label">Key</span><div class="roller"><div class="reel" id="key-reel" role="slider" tabindex="0" aria-label="Shared key" aria-valuemin="0" aria-valuemax="11">${cells}</div></div></div>`;
+  return `<div class="roller-wrap"><span class="roller-label">Home</span><div class="roller"><div class="reel" id="key-reel" role="slider" tabindex="0" aria-label="Home key" aria-valuemin="0" aria-valuemax="11">${cells}</div></div></div>`;
 }
 
 function syncRollerVisual(): void {
@@ -443,6 +470,7 @@ function syncRollerVisual(): void {
 function wireRoller(): void {
   const reel = document.getElementById('key-reel');
   if (!reel) return;
+  clearTimeout(rollerTimer);
   const FACE = 48;
   syncRollerVisual();
 
@@ -451,16 +479,16 @@ function wireRoller(): void {
     reel.querySelectorAll('span').forEach((s, i) => s.classList.toggle('on', i === mid));
     clearTimeout(rollerTimer);
     rollerTimer = window.setTimeout(() => {
-      if (rollerDragging) return;
+      if (rollerDragging || !reel.isConnected) return;
       const tonic = mod12(mid);
-      if (tonic !== prefs.homeTonic) setGlobalTonic(tonic);
+      if (tonic !== prefs.homeTonic) setHomeTonic(tonic);
       else syncRollerVisual();
     }, 130);
   });
 
   reel.addEventListener('click', (e) => {
     const span = (e.target as Element).closest<HTMLElement>('span[data-tonic]');
-    if (span) setGlobalTonic(Number(span.dataset.tonic));
+    if (span) setHomeTonic(Number(span.dataset.tonic));
   });
 
   let startX = 0;
@@ -599,20 +627,14 @@ function handleSwipe(lick: Lick, verdict: SwipeVerdict): void {
   if (resume && getDiscoverCards().length) void startCurrent();
 }
 
-function openInPractice(lick: Lick, opts: { ear?: boolean; keyShift?: number } = {}): void {
+function openInPractice(lick: Lick, opts: { ear?: boolean; tonic?: number } = {}): void {
   stopAllAudio();
   undoSwipe = undefined;
   practiceOriginId = lick.id;
   practiceBaseKey = lick.key;
-  const targetTonic = opts.keyShift !== undefined ? mod12(lick.key.tonic + opts.keyShift) : prefs.homeTonic;
-  if (opts.keyShift !== undefined) {
-    prefs.homeTonic = targetTonic;
-    retuneDraft(targetTonic);
-    persist();
-    syncRollerVisual();
-  }
   practiceSource = structuredClone(lick);
-  retunePractice(targetTonic);
+  // A draft or import can request its own opening key for this piece only.
+  retunePractice(opts.tonic ?? prefs.homeTonic);
   practiceVoice = selectedVoice();
   if (lick.custom && !prefs.customLicks.some(l => l.id === lick.id)) {
     prefs.customLicks.unshift(structuredClone(lick));
@@ -622,7 +644,7 @@ function openInPractice(lick: Lick, opts: { ear?: boolean; keyShift?: number } =
     prefs.progress[lick.id] = createProgress(lick.id, lick.custom && !moreLines.some(l => l.id === lick.id) ? 'repertoire' : 'practice');
     persist();
   }
-  const shiftNow = shortestShift(practiceBaseKey.tonic, prefs.homeTonic);
+  const shiftNow = practiceShift();
   const km = prefs.progress[lick.id].keys.find((k) => k.shift === shiftNow);
   practiceSpeedPct = ramp ? prefs.rampStart : km?.tempoPct ?? 75;
   earFirst = opts.ear ?? false;
@@ -750,7 +772,7 @@ function renderDiscover(stage: HTMLElement): void {
         <div class="card-meta">
           <div>
             <div class="card-kicker">${esc(top.lick.touchstone)} · ${cardLick.beats}/4 · ${effectiveBpm} BPM</div>
-            <h1 class="card-title">${esc(top.lick.title)}</h1>
+            <h1 class="card-title">${esc(cardLick.title)}</h1>
 
           </div>
           <button class="ghost" data-act="open-card-practice">Practice →</button>
@@ -847,7 +869,7 @@ function renderPractice(stage: HTMLElement): void {
   const solo = melodyActive(practiceLick);
   const mix = activePracticeMix();
   const prog = prefs.progress[practiceOriginId] ?? createProgress(practiceOriginId, 'practice');
-  const currentShift = shortestShift(practiceBaseKey.tonic, prefs.homeTonic);
+  const currentShift = practiceShift();
   const mastered = isFullyMastered(prog);
   const list = practiceList();
   const take = recorder.getLastTake();
@@ -857,7 +879,7 @@ function renderPractice(stage: HTMLElement): void {
     const label = keyName(transposeKey(practiceBaseKey, shift));
     const isNow = shift === currentShift;
     const isCert = !!km?.cleanAtTarget;
-    return `<button class="key-chip${isNow ? ' active' : ''}${isCert ? ' certified' : ''}" data-practice-shift="${shift}" title="Practice in ${label}">${label}${isCert ? ' ✓' : km && km.streak > 0 ? ` · ${km.streak}/3` : ''}</button>`;
+    return `<button class="key-chip${isNow ? ' active' : ''}${isCert ? ' certified' : ''}" data-practice-shift="${shift}" aria-pressed="${isNow}" title="Practice this line in ${label}">${label}${isCert ? ' ✓' : km && km.streak > 0 ? ` · ${km.streak}/3` : ''}</button>`;
   }).join('');
 
   let contextHtml = '';
@@ -933,6 +955,7 @@ function renderPractice(stage: HTMLElement): void {
         <h1 class="practice-title">${esc(practiceLick.title)}</h1>
         <span class="practice-sub">${solo ? 'Play the top notes first. Keep those fingerings when you add the harmony.' : esc(practiceLick.teaches)}</span>
       </div>
+      ${homeKeyButton(practiceLick)}
       <div class="mastery-strip">
         <span class="roller-label">${mastered ? 'Learned' : '3-Key Goal'}</span>
         ${masteryChips}
@@ -1100,6 +1123,7 @@ function renderWrite(stage: HTMLElement): void {
           <div class="card-kicker">${esc(draftLick.touchstone)} · Key of ${esc(keyName(draftLick.key))} · ${draftLick.beats}/4</div>
           <h2 class="card-title">${esc(draftLick.title)}</h2>
         </div>
+        ${homeKeyButton(draftLick)}
         <div class="deck-group">
           <button class="primary" data-role="play-btn" data-idle-label="Play" data-act="play">${engine.isPlaying() ? 'Stop' : 'Play'}</button>
           ${melodyButton(draftLick)}
@@ -1124,6 +1148,38 @@ function renderWrite(stage: HTMLElement): void {
   });
 }
 
+function loadDraft(line: Lick): void {
+  draftSource = draftLick = line;
+  writeChordText = writeChords(line.chords, line.key);
+  writeStyle = line.wish.style;
+  writeBusy = line.wish.busy;
+  writeBeats = line.beats;
+  writeAcoustic = line.wish.acoustic;
+}
+
+function runPrompt(text: string): void {
+  writePromptText = text;
+  if (!text) return;
+  if (/https?:\/\/|youtu\.be|spotify:/i.test(text)) {
+    toast('Describe the phrasing, or use Bring a line for tab or your own recording.');
+    return;
+  }
+  stopAllAudio();
+  const res = interpretPlainRequest(text, { tonic: prefs.homeTonic, minor: false }, writeChordText);
+  if (res.routine) {
+    prefs.routines = [res.routine, ...prefs.routines].slice(0, 12);
+    persist();
+    activeRoutine = { routine: res.routine, stepIndex: 0 };
+    view = 'practice';
+    renderShell();
+    applyRoutineStep();
+  } else if (res.lick) {
+    loadDraft(res.lick);
+    renderMain();
+  }
+  toast(res.summary);
+}
+
 function regenerateDraft(): void {
   const curKey = { tonic: prefs.homeTonic, minor: false };
   const parsed = readChords(writeChordText, curKey);
@@ -1133,12 +1189,6 @@ function regenerateDraft(): void {
   }
   const bars = parsed.bars.slice(0, 16);
   const key = /[A-Ga-g]/.test(writeChordText) ? guessKey(bars) : curKey;
-  if (key.tonic !== prefs.homeTonic) {
-    prefs.homeTonic = key.tonic;
-    retunePractice(key.tonic);
-    persist();
-    syncRollerVisual();
-  }
   const wish = { style: writeStyle, busy: writeBusy, where: 'middle' as const, acoustic: writeAcoustic, room: false };
   const seed = Math.floor(Math.random() * 1e9);
   const written = writeBars(
@@ -1313,11 +1363,10 @@ function applyRoutineStep(): void {
     return;
   }
   if (st.kind === 'fingers' && st.style) {
-    const res = interpretPlainRequest(`${st.style} over A E F#m D`, { tonic: prefs.homeTonic, minor: false });
+    const res = interpretPlainRequest(`${st.style} over 1 5 6m 4`, { tonic: prefs.homeTonic, minor: false });
     if (res.lick) openInPractice(res.lick, { ear: st.earFirst });
   } else if (st.kind === 'transpose') {
-    setGlobalTonic(prefs.homeTonic + (st.keyShift ?? 5));
-    renderMain();
+    tryPracticeKey(practiceLick.key.tonic + (st.keyShift ?? 5));
   } else if (st.kind === 'ear') {
     earFirst = true;
     practiceSpeedPct = st.tempoPct ?? 70;
@@ -1374,12 +1423,7 @@ document.addEventListener('click', async (e) => {
   }
 
   if (target.dataset.practiceShift !== undefined) {
-    const shift = Number(target.dataset.practiceShift);
-    const nextTonic = mod12(practiceBaseKey.tonic + shift);
-    const prog = prefs.progress[practiceOriginId];
-    const km = prog?.keys.find((k) => k.shift === shift);
-    if (km && !ramp) practiceSpeedPct = km.tempoPct;
-    setGlobalTonic(nextTonic);
+    tryPracticeKey(practiceBaseKey.tonic + Number(target.dataset.practiceShift));
     return;
   }
 
@@ -1480,29 +1524,7 @@ document.addEventListener('click', async (e) => {
     return;
   }
   if (target.dataset.example) {
-    writePromptText = target.dataset.example;
-    const res = interpretPlainRequest(writePromptText, { tonic: prefs.homeTonic, minor: false }, writeChordText);
-    if (res.kind === 'routine' && res.routine) {
-      prefs.routines = [res.routine, ...prefs.routines].slice(0, 12);
-      persist();
-      activeRoutine = { routine: res.routine, stepIndex: 0 };
-      view = 'practice';
-      toast(res.summary);
-      renderShell();
-      applyRoutineStep();
-    } else if (res.lick) {
-      draftSource = draftLick = res.lick;
-      retunePractice(res.lick.key.tonic);
-      writeChordText = writeChords(res.lick.chords, res.lick.key);
-      writeStyle = res.lick.wish.style;
-      writeBusy = res.lick.wish.busy;
-      writeBeats = res.lick.beats;
-      prefs.homeTonic = res.lick.key.tonic;
-      persist();
-      syncRollerVisual();
-      toast(res.summary);
-      renderMain();
-    }
+    runPrompt(target.dataset.example);
     return;
   }
 
@@ -1617,7 +1639,7 @@ document.addEventListener('click', async (e) => {
     case 'rep-clean':
     case 'rep-miss': {
       const clean = act === 'rep-clean';
-      const shiftNow = shortestShift(practiceBaseKey.tonic, prefs.homeTonic);
+      const shiftNow = practiceShift();
       const prevProg = prefs.progress[practiceOriginId] ?? createProgress(practiceOriginId, 'practice');
       const res = recordPracticeRep(prevProg, shiftNow, clean, practiceSpeedPct);
       const solo = melodyActive(practiceLick);
@@ -1757,13 +1779,10 @@ document.addEventListener('click', async (e) => {
       autoNext = false;
       refreshPlayButtons();
       openLineEditor($<HTMLDialogElement>('#modal'), view === 'practice' ? practiceLick : draftLick, line => {
-        prefs.homeTonic = line.key.tonic;
-        draftSource = draftLick = structuredClone(line);
-        writeChordText = writeChords(line.chords, line.key);
-        writeBeats = line.beats;
+        loadDraft(structuredClone(line));
         practiceMode = 'lead';
         activeRoutine = null;
-        openInPractice(line);
+        openInPractice(line, { tonic: line.key.tonic });
         if (!ramp) practiceSpeedPct = 100;
         refreshTempo();
       });
@@ -1775,39 +1794,12 @@ document.addEventListener('click', async (e) => {
     case 'close-modal':
       ($<HTMLDialogElement>('#modal')).close();
       break;
-    case 'run-prompt': {
-      const inp = document.getElementById('plain-prompt') as HTMLInputElement | null;
-      writePromptText = inp?.value.trim() ?? '';
-      if (!writePromptText) return;
-      if (/https?:\/\/|youtu\.be|spotify:/i.test(writePromptText)) {
-        toast('Describe the phrasing, or use Bring a line for tab or your own recording.');
-        return;
-      }
-      stopAllAudio();
-      const res = interpretPlainRequest(writePromptText, { tonic: prefs.homeTonic, minor: false }, writeChordText);
-      if (res.kind === 'routine' && res.routine) {
-        prefs.routines = [res.routine, ...prefs.routines].slice(0, 12);
-        persist();
-        activeRoutine = { routine: res.routine, stepIndex: 0 };
-        view = 'practice';
-        toast(res.summary);
-        renderShell();
-        applyRoutineStep();
-      } else if (res.lick) {
-        draftSource = draftLick = res.lick;
-        retunePractice(res.lick.key.tonic);
-        writeChordText = writeChords(res.lick.chords, res.lick.key);
-        writeStyle = res.lick.wish.style;
-        writeBusy = res.lick.wish.busy;
-        writeBeats = res.lick.beats;
-        prefs.homeTonic = res.lick.key.tonic;
-        persist();
-        syncRollerVisual();
-        toast(res.summary);
-        renderMain();
-      }
+    case 'run-prompt':
+      runPrompt($<HTMLInputElement>('#plain-prompt').value.trim());
       break;
-    }
+    case 'set-home-key':
+      setHomeTonic((view === 'practice' ? practiceLick : draftLick).key.tonic);
+      break;
     case 'apply-chords': {
       const inp = document.getElementById('chord-box') as HTMLInputElement | null;
       writeChordText = inp?.value.trim() || writeChordText;
@@ -1834,7 +1826,7 @@ document.addEventListener('click', async (e) => {
       break;
     }
     case 'practice-draft':
-      openInPractice(draftLick);
+      openInPractice(draftSource, { tonic: draftLick.key.tonic });
       break;
     case 'export-backup': {
       const blob = new Blob([exportPrivateBackup(prefs)], { type: 'application/json' });
@@ -1930,10 +1922,10 @@ document.addEventListener('keydown', (e) => {
     if (view === 'practice') document.querySelector<HTMLButtonElement>('[data-speed="-5"]')?.click();
   } else if (k === '-' || k === '_') {
     e.preventDefault();
-    setGlobalTonic(prefs.homeTonic - 1);
+    setHomeTonic(prefs.homeTonic - 1);
   } else if (k === '+' || k === '=') {
     e.preventDefault();
-    setGlobalTonic(prefs.homeTonic + 1);
+    setHomeTonic(prefs.homeTonic + 1);
   } else if (low === f.clean && view === 'practice') {
     e.preventDefault();
     document.querySelector<HTMLButtonElement>('[data-act="rep-clean"]')?.click();

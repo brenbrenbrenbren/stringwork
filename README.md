@@ -14,6 +14,12 @@ An iPad-first guitar practice app. Pieces store timed notes and fingerings. Chan
 - **Optional Bovo violin** — After [Mac plugin setup](docs/SOUND_RESEARCH.md), double-click `Start Bovo.command`. The Mac opens a separate player. On the same trusted private Wi-Fi, scan its QR code on the iPad. Leave the window open, then press Control-C to end the session. The private player has separate browser storage. The public site always works without the Mac.
 - **Storage** — Keep using the same address and browser. Mac, iPad, file and web addresses have separate storage. Use Sound → Export Private Backup to move your lines and progress. Backups omit studio connection credentials. Keep the musical content and ratings private. Live microphone recording requires a secure context such as HTTPS or localhost. You can open existing recordings over local Wi-Fi.
 
+## Home key
+
+Set **Home** with the roller at the top. It starts at A and stays on this device across licks and reloads. Discover, Next and pieces opened from Repertoire use that key.
+
+Write and imports can open a line in its own key. For example, write over G D Em C while Home is A and tap **Practice →** to play the line in G. Tap the centered **A** to play it in A, or **Set G as home** to make G your new default. The three practice key buttons and routine changes apply only to the current line. Clean and Miss count toward the key you played.
+
 ## Practice
 
 [Try the melody of Singing Sixths](https://brenbrenbrenbren.github.io/stringwork/#melody). Press **Play** to hear the upper line at 75% speed. Tap **Add harmony** to put the lower notes back under the same fingers.

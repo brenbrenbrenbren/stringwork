@@ -683,6 +683,28 @@ button[aria-pressed='true'] {
   background: var(--sage-soft);
 }
 
+button.use-key {
+  color: var(--amber);
+  min-height: 44px;
+  padding-inline: 11px;
+  font-size: 13.5px;
+}
+
+.write-panel + .discover-card .card-meta {
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.practice-header:has(> .use-key), .card-meta:has(> .use-key) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  overflow-wrap: anywhere;
+}
+
+.use-key + :is(.mastery-strip, .deck-group) {
+  grid-column: 1 / -1;
+}
+
 .context-bar {
   display: flex;
   align-items: center;
@@ -1180,6 +1202,8 @@ kbd {
   #toast { width: max-content; max-width: 92vw; font-size: 13px; }
 }
 @media (max-width: 385px) {
+  .roller { width: 130px; }
+  .roller::after { inset: 3px 41px; }
   #swipe-card .card-play-group:has(.melody-switch) { gap: 4px; }
   #swipe-card .card-play-group:has(.melody-switch) button { padding-inline: 5px; min-width: 44px; font-size: 13px; }
 }

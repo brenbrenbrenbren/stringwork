@@ -556,6 +556,15 @@ export function transposeLickToTonic(lick: Lick, targetTonic: number): Lick {
   const maxFret = lick.wish.acoustic ? ACOUSTIC_MAX_FRET : ELECTRIC_MAX_FRET;
   const newKey = transposeKey(lick.key, by);
   const newChords = lick.chords.map((b) => b.map((c) => transposeChord(c, by)));
+  // The writer includes the changes in its automatic titles. Leave names
+  // from the import editor and the original saved score untouched.
+  let title = lick.title;
+  if (lick.id.startsWith('custom-')) {
+    const suffix = ' over ' + writeChords(lick.chords.slice(0, 4), lick.key);
+    if (title.endsWith(suffix)) {
+      title = title.slice(0, -suffix.length) + ' over ' + writeChords(newChords.slice(0, 4), newKey);
+    }
+  }
 
   const transposeBar = (b: Bar): Bar => {
     for (const oct of [0, -12, 12]) {
@@ -587,6 +596,7 @@ export function transposeLickToTonic(lick: Lick, targetTonic: number): Lick {
 
   return {
     ...lick,
+    title,
     key: newKey,
     chords: newChords,
     bars: lick.bars.map(transposeBar),
@@ -631,7 +641,7 @@ export interface InterpretedRequest {
  *  - "slow 3/4 waltz in sixths"
  *  - "20 minute practice routine: ear first then sixths in three keys"
  */
-export function interpretPlainRequest(prompt: string, currentKey: Key, fallbackChords = 'A E F#m D'): InterpretedRequest {
+export function interpretPlainRequest(prompt: string, currentKey: Key, fallbackChords = '1 5 6m 4'): InterpretedRequest {
   const low = prompt.toLowerCase();
 
   // Detect practice routine request
@@ -671,7 +681,7 @@ export function interpretPlainRequest(prompt: string, currentKey: Key, fallbackC
         minutes: per,
         tempoPct: 80,
         keyShift: 5,
-        note: 'Roll the key up a fourth, then down a whole step — shapes stick once they move.',
+        note: 'Try the other key buttons above the tab. The home key stays put.',
       });
     } else {
       steps.push({
@@ -717,7 +727,7 @@ export function interpretPlainRequest(prompt: string, currentKey: Key, fallbackC
   }
   const parsed = readChords(chordText || fallbackChords, currentKey);
   const bars = parsed.bars.length ? parsed.bars.slice(0, 16) : readChords(fallbackChords, currentKey).bars;
-  const key = chordText && /[A-Ga-g]/.test(chordText) ? guessKey(bars) : currentKey;
+  const key = /[A-Ga-g]/.test(chordText || fallbackChords) ? guessKey(bars) : currentKey;
 
   let style: LineStyle = 'mix';
   if (/\bsixth/.test(low)) style = 'sixths';

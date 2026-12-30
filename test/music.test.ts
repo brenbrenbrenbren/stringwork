@@ -109,6 +109,21 @@ describe('Line writer & plain-English interpreter', () => {
     }
   });
 
+  it('keeps written changes local and transposes auto titles with the displayed line', () => {
+    const home = { tonic: 9, minor: false };
+    const idea = interpretPlainRequest('sparse thirds', home, 'G D Em C').lick!;
+    const shown = transposeLickToTonic(idea, home.tonic);
+    expect(shown.title).toBe('Melodic Thirds over A E F#m D');
+    expect(idea.title).toBe('Melodic Thirds over G D Em C');
+    expect(idea.key.tonic).toBe(7);
+    expect(home.tonic).toBe(9);
+    const imported = { ...idea, id: 'line-example', title: 'Notes over G D Em C' };
+    expect(transposeLickToTonic(imported, home.tonic).title).toBe(imported.title);
+    const inC = { tonic: 0, minor: false };
+    expect(interpretPlainRequest('thirds over 1 5 6m 4', inC).lick?.key).toEqual(inC);
+    expect(interpretPlainRequest('thirds', inC).lick?.chords[0][0].root).toBe(0);
+  });
+
   it('interprets natural-language musical requests and practice routines', () => {
     const lineReq = interpretPlainRequest('something sparse in thirds over G D Em C', { tonic: 9, minor: false });
     expect(lineReq.kind).toBe('lick');
