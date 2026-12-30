@@ -14,12 +14,21 @@ export const DEFAULT_FOOTSWITCH: FootswitchMap = {
 };
 
 export const DEFAULT_SOUND: SoundConfig = {
-  voice: 'picked',
+  voice: 'connected',
+  voiceVersion: 2,
   studioEndpoint: '',
   studioToken: '',
   backingLevel: 0.32,
   roomWet: 0.09,
 };
+
+// Migrate the former default once. An explicit choice of Picked nylon after
+// the update, or an existing choice of any other voice, survives a reload.
+function restoreSound(saved: Partial<SoundConfig> | undefined, base: SoundConfig): SoundConfig {
+  const sound = { ...base, ...saved, voiceVersion: DEFAULT_SOUND.voiceVersion };
+  if (!saved?.voiceVersion && saved?.voice === 'picked') sound.voice = DEFAULT_SOUND.voice;
+  return sound;
+}
 
 export function defaultPreferences(): AppPreferences {
   return {
@@ -46,7 +55,7 @@ export function loadPreferences(audition = false): AppPreferences {
     return {
       ...base,
       ...parsed,
-      sound: { ...base.sound, ...(parsed.sound ?? {}) },
+      sound: restoreSound(parsed.sound, base.sound),
       footswitch: { ...base.footswitch, ...(parsed.footswitch ?? {}) },
       tasteWeights: parsed.tasteWeights ?? {},
       swipes: Array.isArray(parsed.swipes) ? parsed.swipes : [],
@@ -80,7 +89,7 @@ export function importPrivateBackup(jsonText: string): AppPreferences {
   return {
     ...base,
     ...data,
-    sound: { ...base.sound, ...(data.sound ?? {}), studioEndpoint: '', studioToken: '' },
+    sound: { ...restoreSound(data.sound, base.sound), studioEndpoint: '', studioToken: '' },
     footswitch: { ...base.footswitch, ...(data.footswitch ?? {}) },
   };
 }

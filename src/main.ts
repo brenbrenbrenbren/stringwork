@@ -10,7 +10,7 @@ import './styles.css';
 import { hasHarmony, melodyBars, practicePass, type PracticeRun } from './core/practice';
 import * as engine from './audio/engine';
 import * as recorder from './audio/recorder';
-import { STARTER_REPERTOIRE } from './core/repertoire';
+import { PICKED_RUN, STARTER_REPERTOIRE } from './core/repertoire';
 import {
   createProgress,
   isFullyMastered,
@@ -64,14 +64,16 @@ function availableVoices(settings: AppPreferences) {
     settings.sound.studioEndpoint = '';
     settings.sound.studioToken = '';
   }
-  if (!['picked', 'fingerstyle', 'electric'].includes(settings.sound.voice)
+  if (!['connected', 'picked', 'fingerstyle', 'electric'].includes(settings.sound.voice)
       && !(settings.sound.studioEndpoint && ['studio','violin'].includes(settings.sound.voice))) {
-    settings.sound.voice = 'picked';
+    settings.sound.voice = 'connected';
   }
 }
 const bovoPlayer = localApp && location.protocol === 'http:' && location.hash === '#bovo';
 const audition = location.hash === '#listen';
 const melodyExample = location.hash === '#melody';
+const connectedExample = location.hash === '#connected';
+const example = audition || melodyExample || connectedExample;
 let prefs: AppPreferences = loadPreferences(audition);
 availableVoices(prefs);
 if (bovoPlayer) {
@@ -82,7 +84,7 @@ if (bovoPlayer) {
 engine.setSoundConfig(prefs.sound);
 
 const initialHash = window.location.hash.replace('#', '');
-let view: View = audition || melodyExample ? 'practice' : initialHash === 'practice' || initialHash === 'write' ? initialHash : 'discover';
+let view: View = example ? 'practice' : initialHash === 'practice' || initialHash === 'write' ? initialHash : 'discover';
 let discoverFilter: DiscoverFilter = 'for-you';
 let cardSpeedPct = 100;
 let cardBacking = false;
@@ -94,20 +96,22 @@ let cardListenStart = 0;
 let cardHeardSec = 0;
 
 // Active Practice state
-let practiceSource = audition || melodyExample ? STARTER_REPERTOIRE.find(l => l.id === 'singing-sixths-open-voice-leading')! : STARTER_REPERTOIRE[0];
+let practiceSource = connectedExample ? PICKED_RUN : audition || melodyExample
+  ? STARTER_REPERTOIRE.find(l => l.id === 'singing-sixths-open-voice-leading')!
+  : STARTER_REPERTOIRE[0];
 let practiceLick: Lick = transposeLickToTonic(structuredClone(practiceSource), prefs.homeTonic);
 let practiceOriginId: string = practiceSource.id;
 let practiceBaseKey = practiceSource.key;
-let practiceSpeedPct = audition ? 100 : melodyExample ? 75 : 80;
+let practiceSpeedPct = audition || connectedExample ? 100 : melodyExample ? 75 : 80;
 let ramp = false;
 let autoNext = false;
 let passNumber = 1;
-let practiceMode: PlayMode = audition || melodyExample ? 'lead' : 'both';
+let practiceMode: PlayMode = example ? 'lead' : 'both';
 // Temporary listening choice for one piece. The original mix, tab, edits and
 // saved repertoire stay intact. Chord backing can be opted into independently.
 let melody: { id: string; mode: PlayMode } | undefined = melodyExample
   ? { id: practiceSource.id, mode: 'lead' } : undefined;
-let practiceVoice: VoiceId = audition ? 'fingerstyle' : melodyExample ? 'picked' : prefs.sound.voice;
+let practiceVoice: VoiceId = audition ? 'fingerstyle' : example ? 'connected' : prefs.sound.voice;
 let earFirst = false;
 let loopBars: [number, number] | null = null;
 let selectedBar: number | null = null;
@@ -169,6 +173,7 @@ function hasCardBacking(line: Lick): boolean {
 }
 
 function voiceLabel(v: VoiceId): string {
+  if (v === 'connected') return 'Connected nylon';
   if (v === 'picked') return 'Picked nylon';
   if (v === 'electric') return 'Clean electric';
   if (v === 'fingerstyle') return 'Fingerstyle';
@@ -1171,7 +1176,7 @@ function regenerateDraft(): void {
 
 function openSoundModal(): void {
   const modal = $<HTMLDialogElement>('#modal');
-  const s = prefs.sound;
+  const s = { ...prefs.sound, voice: selectedVoice() };
   const f = prefs.footswitch;
   const liveVoices = engine.getStudioBridgeVoices();
   const bridgeStatus = !s.studioEndpoint
@@ -1188,6 +1193,10 @@ function openSoundModal(): void {
 
     <div class="sheet-section" style="border-top:0;margin-top:0;padding-top:0">
       <h3>Practice voice</h3>
+      <button class="voice-option" data-set-voice="connected" aria-pressed="${s.voice === 'connected'}">
+        <span><strong>Connected nylon</strong><small>Soft pull-offs, flowing slides and a lighter touch</small></span>
+        <span>${s.voice === 'connected' ? 'Active' : 'Use'}</span>
+      </button>
       <button class="voice-option" data-set-voice="picked" aria-pressed="${s.voice === 'picked'}">
         <span><strong>Picked nylon</strong><small>Individual pick attacks on each string</small></span>
         <span>${s.voice === 'picked' ? 'Active' : 'Use'}</span>
@@ -1708,7 +1717,7 @@ document.addEventListener('click', async (e) => {
         toast(`Connected Studio Bridge (${status.voices.join(', ')})`);
       } else {
         if (!prefs.sound.studioEndpoint && ['studio','violin'].includes(prefs.sound.voice)) {
-          prefs.sound.voice = practiceVoice = 'fingerstyle';
+          prefs.sound.voice = practiceVoice = 'connected';
           engine.setSoundConfig(prefs.sound);
           persist();
         }

@@ -32,6 +32,8 @@ export interface NoteEvent {
   bend?: number; // electric mode only; acoustic mode uses 0 bends
   ring?: boolean; // let ring past duration across strings
   vel?: number; // 0.3..1.0 musical dynamic accent
+  offsetMs?: number; // performance timing relative to the written beat
+  releaseOffsetMs?: number; // shorten or hold the note without moving the next beat
 }
 
 export interface Bar {
@@ -43,7 +45,7 @@ export interface Bar {
 
 export type FingerSkill = 'arpeggio' | 'scale' | 'skip' | 'approach' | 'chromatic';
 export type LineStyle = 'mix' | 'sixths' | 'thirds' | 'steel' | 'melody' | 'open' | 'fiddle' | FingerSkill;
-export type VoiceId = 'picked' | 'electric' | 'fingerstyle' | 'steel' | 'nylon' | 'violin' | 'studio';
+export type VoiceId = 'connected' | 'picked' | 'electric' | 'fingerstyle' | 'steel' | 'nylon' | 'violin' | 'studio';
 export type LengthClass = 'short' | 'long' | 'solo';
 export type PlayMode = 'both' | 'turns' | 'lead' | 'chords';
 
@@ -135,6 +137,7 @@ export interface FootswitchMap {
 
 export interface SoundConfig {
   voice: VoiceId;
+  voiceVersion?: number;
   studioEndpoint: string;
   studioToken: string;
   backingLevel: number; // 0..1

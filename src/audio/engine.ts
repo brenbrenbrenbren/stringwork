@@ -1,5 +1,6 @@
 import { fingerPosition, guitarSample, loadGuitarNotes, sampleBytes, trimGuitarNotes, isSampledGuitar, guitarAsset, tuningCents, type SampledGuitar } from './samples';
 import { chordTones, mod12, pitch } from '../core/theory';
+import { connectedRoom, connectedStrokes, playStroke, type Stroke } from './connected';
 import type { Articulation, NoteEvent, PlayMode, SoundConfig, Span, VoiceId } from '../core/types';
 
 export interface PlayPlan {
@@ -33,6 +34,8 @@ interface ScheduledHit {
 let ctx: AudioContext | null = null;
 let masterGain: GainNode | null = null;
 let roomSend: GainNode | null = null;
+let nylonRoom: AudioNode | undefined;
+let roomLoading: Promise<void> | undefined;
 let manifest: SampleManifest | null = null;
 
 const bankBuffers: Record<'steel' | 'nylon' | 'violin', Map<number, { mv?: AudioBuffer; hv?: AudioBuffer }>> = {
@@ -122,7 +125,7 @@ export function getStudioBridgeVoices(): string[] {
 }
 
 let config: SoundConfig = {
-  voice: 'picked',
+  voice: 'connected',
   studioEndpoint: '',
   studioToken: '',
   backingLevel: 0.34,
@@ -382,10 +385,17 @@ function clickMetronome(when: number, accent: boolean): void {
   osc.stop(when + 0.05);
 }
 
-/** Gentle, consistent acoustic guitar chord bed underneath the lead (same guitar voice, zero piano mud). */
+function playConnected(stroke: Stroke, when: number) {
+  if (!ctx || !nylonRoom) return;
+  const now = ctx.currentTime;
+  activeVoices = activeVoices.filter(v => v.endTime > now);
+  activeVoices.push(playStroke(ctx, nylonRoom, stroke, when));
+}
+
+/** Chord bed underneath the lead. */
 function buildBackingHits(plan: PlayPlan): ScheduledHit[] {
   if (plan.mode === 'lead' || config.backingLevel <= 0.02) return [];
-  const guitarVoice = plan.voice === 'violin' || plan.voice === 'studio' ? 'picked' : plan.voice;
+  const guitarVoice = plan.voice === 'violin' || plan.voice === 'studio' || plan.voice === 'connected' ? 'picked' : plan.voice;
   const hits: ScheduledHit[] = [];
   const level = config.backingLevel;
 
@@ -416,7 +426,13 @@ function buildBackingHits(plan: PlayPlan): ScheduledHit[] {
           notes.forEach((m, idx) => {
             const strumDelay = idx * 0.011;
             const dSec = Math.min(dur, s.d - offset) * beatSec;
-            triggerPluck(guitarVoice, m, when + strumDelay, dSec, level * vScale * (idx === 0 ? 1 : .90), -1, undefined, assets?.[idx]);
+            const volume = level * vScale * (idx === 0 ? 1 : .90);
+            if (plan.voice === 'connected') {
+              playConnected({ start: 0, string: -1, asset: assets![idx], velocity: .67,
+                hold: dSec, release: .22, gain: volume }, when + strumDelay);
+            } else {
+              triggerPluck(guitarVoice, m, when + strumDelay, dSec, volume, -1, undefined, assets?.[idx]);
+            }
           });
         },
       });
@@ -435,6 +451,13 @@ function buildBackingHits(plan: PlayPlan): ScheduledHit[] {
 function buildLeadHits(plan: PlayPlan, turn: number): ScheduledHit[] {
   if (plan.mode === 'chords') return [];
   if (plan.mode === 'turns' && turn % 2 === 1) return [];
+  if (plan.voice === 'connected') {
+    return connectedStrokes(plan.notes, plan.loop, plan.tempo).map(stroke => ({
+      at: plan.loop[0] + stroke.start * plan.tempo / 60,
+      assets: [stroke.asset],
+      run: when => playConnected(stroke, when),
+    }));
+  }
   const leadVoice: LocalVoice = plan.voice === 'studio' ? 'picked' : plan.voice;
   const takes = new Map<number, number>();
 
@@ -568,8 +591,15 @@ async function prepareHits(plan: PlayPlan, turn: number): Promise<ScheduledHit[]
     } }, ...backing];
   }
   const hits = collectHits(plan, turn);
-  await loadGuitarNotes(c, hits.flatMap(h => h.assets ?? []));
-  if (plan.voice !== 'studio' && !isSampledGuitar(plan.voice)) await ensureVoiceLoaded(plan.voice);
+  const samples = loadGuitarNotes(c, hits.flatMap(h => h.assets ?? []));
+  if (plan.voice === 'connected') {
+    roomLoading ??= connectedRoom(c, masterGain!).then(room => { nylonRoom = room; })
+      .catch(error => { roomLoading = undefined; throw error; });
+    await Promise.all([samples, roomLoading]);
+  } else {
+    await samples;
+    if (plan.voice !== 'studio' && !isSampledGuitar(plan.voice)) await ensureVoiceLoaded(plan.voice);
+  }
   return hits;
 }
 

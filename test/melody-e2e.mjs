@@ -42,7 +42,7 @@ const firstAttack = async () => {
 try {
   await page.goto(url);
   assert.equal(await change.innerText(), 'Add harmony');
-  assert.equal(await button('open-sound').innerText(), 'Picked nylon');
+  assert.equal(await button('open-sound').innerText(), 'Connected nylon');
   assert.match(await tempo(), /^75% · 54 bpm/);
   const melody = await frets();
   assert.equal(melody.length, 19);

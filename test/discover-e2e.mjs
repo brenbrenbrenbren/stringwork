@@ -44,7 +44,7 @@ await page.addInitScript(()=>{
 try {
   await page.goto(url);
   assert.equal(await title(),'Late Turn');
-  assert.equal(await page.locator('.sound-btn').innerText(), 'Picked nylon');
+  assert.equal(await page.locator('.sound-btn').innerText(), 'Connected nylon');
   await snapshot('feed');
   await act('play');
   await page.waitForFunction(()=>window.strikes.length>1);

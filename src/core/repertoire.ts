@@ -54,9 +54,10 @@ function makeLick(spec: {
   };
 }
 
-// A lead line with separate attacks. Slurs are marked on the arriving pitch.
-function lead(at: number, d: number, s: number, f: number, vel: number, how?: NoteEvent['how']): NoteEvent {
-  return { at, d, spots: [{s, f}], vel, how };
+// Keep the performance on the notes so edits, exports and key changes travel with it.
+function lead(at: number, d: number, s: number, f: number, vel: number, offsetMs: number,
+              how?: NoteEvent['how'], releaseOffsetMs?: number): NoteEvent {
+  return { at, d, spots: [{s, f}], vel, offsetMs, how, releaseOffsetMs };
 }
 
 export const PICKED_RUN = makeLick({
@@ -68,17 +69,17 @@ export const PICKED_RUN = makeLick({
   skills: ['Crosspicking', 'Pull-offs', 'Voice leading'],
   features: ['skill:run', 'skill:fiddle', 'skill:voice-leading', 'skill:skip', 'density:medium', 'length:short'],
   notes: [
-    lead(0, .75, 3,6, .76), lead(.75,.25, 4,5,.61), lead(1,.5, 4,7,.72),
-    lead(1.5,.5, 4,5,.65,'pull'), lead(2,.75, 5,5,.82), lead(2.75,.25, 5,4,.68,'pull'),
-    lead(3,.5, 4,5,.72), lead(3.5,.5, 3,6,.64),
-    lead(4,.86, 3,7,.77,'slide'), lead(5,.5, 2,7,.70), lead(5.5,.25, 3,6,.63),
-    lead(5.75,.25, 3,7,.71,'hammer'), lead(6,.5, 4,7,.8), lead(6.5,.5, 4,5,.67,'pull'),
-    lead(7,.5, 3,7,.72), lead(7.5,.5, 2,7,.65),
-    lead(8,.75, 3,4,.78), lead(8.75,.25, 3,7,.68), lead(9,.5, 3,6,.65,'pull'),
-    lead(9.5,.5, 2,7,.71), lead(10,.5, 2,6,.79), lead(10.5,.5, 3,4,.63),
-    lead(11,.25, 3,7,.74), lead(11.25,.25, 3,6,.66,'pull'), lead(11.5,.5, 3,4,.63,'pull'),
-    lead(12,.75, 3,6,.77,'slide'), lead(12.75,.25, 4,5,.61), lead(13,.5, 4,7,.7),
-    lead(13.5,.5, 3,6,.64), lead(14,1.6, 5,5,.75),
+    lead(0, .75, 3,6,.766, 0), lead(.75,.25, 4,5,.586,10), lead(1,.5, 4,7,.735, 5),
+    lead(1.5,.5, 4,5,.650, 7,'pull'), lead(2,.75, 5,5,.788,19,undefined,-15), lead(2.75,.25, 5,4,.663,21,'pull'),
+    lead(3,.5, 4,5,.640, 0), lead(3.5,.5, 3,6,.624,-7),
+    lead(4,.86, 3,7,.755,13,'slide',-15), lead(5,.5, 2,7,.701, 7), lead(5.5,.25, 3,6,.590, 5),
+    lead(5.75,.25, 3,7,.683, 0,'hammer'), lead(6,.5, 4,7,.780,11), lead(6.5,.5, 4,5,.695,11,'pull'),
+    lead(7,.5, 3,7,.690, 4), lead(7.5,.5, 2,7,.615,-2,undefined,-15),
+    lead(8,.75, 3,4,.760, 8), lead(8.75,.25, 3,7,.675, 4), lead(9,.5, 3,6,.610, 1,'pull'),
+    lead(9.5,.5, 2,7,.635,-7,undefined,-15), lead(10,.5, 2,6,.780, 6,undefined,-15), lead(10.5,.5, 3,4,.677, 9),
+    lead(11,.25, 3,7,.735,15), lead(11.25,.25, 3,6,.666,15,'pull'), lead(11.5,.5, 3,4,.590, 7,'pull'),
+    lead(12,.75, 3,6,.730,11,'slide'), lead(12.75,.25, 4,5,.576, 0), lead(13,.5, 4,7,.687,-6,undefined,-15),
+    lead(13.5,.5, 3,6,.592,-6), lead(14,1.6, 5,5,.714,20,undefined,45),
   ],
 });
 

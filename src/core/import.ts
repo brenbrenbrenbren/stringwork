@@ -78,7 +78,11 @@ function makeLine(details: LineDetails, events: NoteEvent[], minBars = 1): Lick 
     });
     requireValue(!n.bend && (n.how === undefined || ['pull','hammer','slide'].includes(n.how)), 'Use slides, hammer-ons or pull-offs in acoustic mode.');
     requireValue(n.vel === undefined || (Number.isFinite(n.vel) && n.vel > 0 && n.vel <= 1), 'Set velocity between 0 and 1.');
-    return { at: n.at, d: n.d, spots, how: n.how, vel: n.vel, ring: !!n.ring };
+    for (const ms of [n.offsetMs, n.releaseOffsetMs]) {
+      requireValue(ms === undefined || (Number.isFinite(ms) && Math.abs(ms) <= 60), 'Use timing offsets between −60 and 60 ms.');
+    }
+    return { at: n.at, d: n.d, spots, how: n.how, vel: n.vel, ring: !!n.ring,
+      offsetMs: n.offsetMs, releaseOffsetMs: n.releaseOffsetMs };
   }).sort((a, b) => a.at - b.at);
   const attacks = new Map<number, Spot[]>();
   for (const n of notes) {

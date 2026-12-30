@@ -1,5 +1,13 @@
 # Sound sources and listening notes
 
+## Connected nylon
+
+[Late Turn](https://brenbrenbrenbren.github.io/stringwork/#connected) uses the same editable player as the rest of the library. The score stores accents and small timing shifts on individual notes. Connected nylon picks the start of a phrase, then uses a softer finger recording for a pull-off, hammer-on or slide. It glides the departing note toward the new fret over up to 61 ms. Other strings keep ringing at their own pitches.
+
+The player resolves these transitions after choosing the key, voicing and loop. For example, the first note of bar two slides in from bar one. Loop just bar two and the same note starts with a pick. At slower tempos the beat spacing stretches while the pick and slide keep their natural length.
+
+The room comes from OpenAIR's [Genesis 6 Studio Live Room](https://www.openair.hosted.york.ac.uk/?page_id=483), [licensed under CC BY 4.0](https://github.com/rerdavies/ToobAmp/blob/7cc3bd89b6ec7b652288421f86d135f0192c1d75/impulseFiles/reverb/LICENSE.md). To rebuild it, download the [source impulse response](https://github.com/rerdavies/ToobAmp/blob/7cc3bd89b6ec7b652288421f86d135f0192c1d75/impulseFiles/reverb/Genesis%206%20Studio%20Live%20Room.wav) and run `python3 scripts/prepare-nylon.py --room PATH_TO_WAV` with NumPy and SciPy installed. The script verifies the source, decodes to stereo, trims and filters the response and adds two quiet reflections. The web and offline players include the resulting 320 ms room response and attribution.
+
 ## Picked and fingerstyle nylon
 
 [Meta Nylon Guitar](https://github.com/facebookincubator/Meta-open-sound/blob/main/systems/instruments/meta-nylon-guitar/README.md) includes a fingerstyle layer and two picked layers. Stringwork uses Vel02Pick and Vel01Finger across all six strings. It plays the recording for the actual string and fret in the tab, including different recordings when a pitch can be played in two positions. Changing speed moves attacks and releases without changing tuning.
@@ -37,7 +45,7 @@ These options are not bundled. The audition does not use commercial Soft Nylon o
 
 ## Optional Mac plugin bridge
 
-The public player only offers the three bundled guitars. In the local build, an installed [Bovo Violin](https://bovo.ai/instruments/violin) VST3 can play the lead. The [Bovo manual](https://bovo.ai/instruments/violin/manual/print) describes its G3 minimum and Assisted controls. The bridge rejects lower notes to preserve the tab and pitch. Sustained strings can partly cover a short note, especially when crossing strings.
+The public player offers four guitar voices. In the local build, an installed [Bovo Violin](https://bovo.ai/instruments/violin) VST3 can play the lead. The [Bovo manual](https://bovo.ai/instruments/violin/manual/print) describes its G3 minimum and Assisted controls. The bridge rejects lower notes to preserve the tab and pitch. Sustained strings can partly cover a short note, especially when crossing strings.
 
 Install the Bovo VST3 in `~/Library/Audio/Plug-Ins/VST3`. Build the app, then run `uv run --with pedalboard --with numpy --with mido python server/studio-bridge.py --setup-bovo` once. This saves the active violin patch on the Mac. Install ffmpeg for MP3 caching. Open `Start Bovo.command` for the Mac and iPad player. The session runs in the foreground on port 4177, on a private address if one is available, otherwise only on loopback. Only use trusted Wi-Fi. Local HTTP traffic is unencrypted. The QR code grants a browser session until the Mac player stops. The launcher offers only the player, health check and Bovo note rendering. To use just this Mac, run the same Python command with `--player --open-player` instead of `--setup-bovo`.
 

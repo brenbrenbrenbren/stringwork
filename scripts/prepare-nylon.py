@@ -1,6 +1,7 @@
 """Build separate CC0 pick and fingerstyle banks from Meta Nylon v1.0.1.
 Usage: python3 scripts/prepare-nylon.py path/to/meta-open-sound-meta-nylon-guitar-wav.zip [picked|fingerstyle]
 Run with --tuning after rebuilding both banks.
+Run with --room PATH_TO_GENESIS_WAV to rebuild the connected nylon room response.
 Requires numpy, scipy and ffmpeg. Files contain isolated notes, never rendered phrases.
 """
 import hashlib
@@ -14,6 +15,7 @@ from pathlib import Path
 
 import numpy as np
 from scipy.io import wavfile
+from scipy import signal
 
 ROOT = Path(__file__).resolve().parents[1] / "public/audio"
 STRINGS = [("LowE", 40), ("A", 45), ("D", 50), ("G", 55), ("B", 59), ("HighE", 64)]
@@ -94,7 +96,34 @@ def write_tuning():
     print("Wrote", dest.name)
 
 
+def write_room(path):
+    """Adapt OpenAIR's Genesis 6 Studio Live Room (CC BY 4.0). See public/NOTICES.txt."""
+    if hashlib.sha256(path.read_bytes()).hexdigest() != 'bf0262c801718293c55a7707143cd3927184641c7822dd1e8c0a21bca7085942':
+        raise ValueError("Expected the original Genesis 6 Studio Live Room response")
+    rate = 44100
+    sr, raw = wavfile.read(path)
+    assert sr == 96000 and raw.dtype == np.int32
+    ir = signal.resample_poly(raw / 2**31, 147, 320, axis=0)
+    # Stereo decode, without the direct sound. Keep the first 320 ms (remaining
+    # energy is 59 dB down) and fold the audition's two dark reflections into it.
+    ir = ir[:round(.32 * rate)]
+    stereo = ir[:, 0, None] + .4 * ir[:, 1, None] + .59 * ir[:, 2, None] * np.array([1, -1])
+    stereo[:round(.016 * rate)] = 0
+    stereo = signal.sosfilt(signal.butter(2, 230, 'highpass', fs=rate, output='sos'), stereo, axis=0)
+    for side, sec in enumerate((.116, .157)):
+        echo = np.zeros(len(ir))
+        echo[round(sec * rate)] = 2.66017
+        stereo[:, side] += signal.sosfilt(signal.butter(2, 2700, fs=rate, output='sos'), echo)
+    stereo[-441:] *= np.linspace(1, 0, 441)[:, None]
+    # The player applies the mix level after convolution.
+    assert np.max(np.abs(stereo)) < 1
+    wavfile.write(ROOT / 'connected-room.wav', rate, np.rint(stereo * 32767).astype('<i2'))
+
+
 if __name__ == "__main__":
+    if sys.argv[1:2] == ["--room"]:
+        write_room(Path(sys.argv[2]))
+        sys.exit(0)
     if sys.argv[1:] == ["--tuning"]:
         write_tuning()
         sys.exit(0)
