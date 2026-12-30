@@ -19,6 +19,20 @@ An iPad-first guitar practice app. Pieces store timed notes and fingerings. Chan
 - **Optional Bovo violin** — After [Mac plugin setup](docs/SOUND_RESEARCH.md), double-click `Start Bovo.command`. The Mac opens a separate player. On the same trusted private Wi-Fi, scan its QR code on the iPad. Leave the window open, then press Control-C to end the session. The private player has separate browser storage. The public site always works without the Mac.
 - **Storage** — Keep using the same address and browser. Mac, iPad, file and web addresses have separate storage. Use Sound → Export Private Backup to move your lines and progress. Backups omit studio connection credentials. Keep the musical content and ratings private. Live microphone recording requires a secure context such as HTTPS or localhost. You can open existing recordings over local Wi-Fi.
 
+## Practice without Wi-Fi
+
+Open [offline practice](https://brenbrenbrenbren.github.io/stringwork/#offline) in the iPad browser you use for practice. Tap **Save offline** once on Wi-Fi and keep the page open until **Ready offline** appears. The download is about 30 MB. Reopen the [app](https://brenbrenbrenbren.github.io/stringwork/) in the same browser, even with Wi-Fi off. The instrument button opens the same offline controls. If the transfer stops, **Retry** reuses the files already saved.
+
+The app saves the player and its four built-in guitar voices. Saved licks, imports and edits are already local. Keep changing keys and tempos, adding lines and practicing offline. Studio plugins still require a separate Mac setup.
+
+## Record and compare
+
+In Practice, tap **Record Me** and allow the microphone. Tap **Stop recording** and wait for the saved message. Each take keeps the lick, the key you actually played, the starting tempo and the date. **Mine** and **Back-to-Back** use the latest take in the current key.
+
+Open **Takes** beside Record Me. Choose two dates and tap **Play both**. When possible, the app starts with a take from about a week before the newest one in that key. Tap a waveform to hear just one. **Repertoire → All takes** also finds recordings of licks you never liked or saved.
+
+Use the trash button and confirm **Delete** to remove one take. **Save file** exports its original audio. Private backups contain licks and progress only. Keep copies of important takes before clearing website data or changing browsers. If storage is full, export any take marked **Unsaved** before closing the tab.
+
 ## Daily practice
 
 [Open Due today and Repertoire](https://brenbrenbrenbren.github.io/stringwork/#repertoire) in the browser where you saved your licks. The [main app](https://brenbrenbrenbren.github.io/stringwork/) opens this shelf when reviews are waiting. Otherwise it opens Discover.
@@ -60,4 +74,6 @@ Use Node 20.1+ and npm. Run `npm ci`, then `npm run dev` for development or `npm
 - `src/core/` owns musical data, the writer, practice scheduling, imports and taste. `src/audio/` handles playback, local transcription and recording. `src/ui/` owns tab, import forms and local preferences. `src/main.ts` connects the three views.
 - See [Sound sources and optional Mac setup](docs/SOUND_RESEARCH.md) for sample provenance, limitations, reproducible conversion and plugin tests. The browser instruments work without a plugin host.
 
-Personal history and editable lines stay in browser storage. Mic takes stay in memory. Only a configured Mac bridge receives note plans to render. Keep backups, private recordings, plugin states, render caches and paid sample libraries out of git.
+`npm run build` also generates `dist/sw.js` from `scripts/offline-worker.js` and the public asset list. Publish it beside the built index over HTTPS. The worker checks file digests and maintains separate player and guitar caches under the deployment scope. Test the built version with `WEBKIT=1 node test/device-e2e.mjs` for offline reload, interrupted downloads, microphone capture with simulated input, comparison, export and deletion.
+
+Personal history and editable lines stay in browser storage. The browser stores microphone audio and its index in a separate local IndexedDB database. Only a configured Mac bridge receives note plans to render. Keep backups, private recordings, plugin states, render caches and paid sample libraries out of git.

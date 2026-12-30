@@ -52,7 +52,9 @@ import { exportPrivateBackup, importPrivateBackup, loadPreferences, savePreferen
 import { openLineEditor } from './ui/bring';
 import { icon, swipeControls, wireCardSwipe } from './ui/discover';
 import { esc } from './ui/html';
+import { mountOffline } from './ui/offline';
 import { shelfView } from './ui/shelf';
+import { latestTake, openTakes, recordPanel, refreshTakeIndex, takeButton } from './ui/takes';
 import { TabSheet } from './ui/tab';
 
 type View = 'discover' | 'practice' | 'write';
@@ -90,7 +92,7 @@ engine.setSoundConfig(prefs.sound);
 
 const initialHash = window.location.hash.replace('#', '');
 let view: View = example ? 'practice' : initialHash === 'practice' || initialHash === 'write' ? initialHash : 'discover';
-let discoverFilter: DiscoverFilter = initialHash === 'repertoire' || (!initialHash && reviews().due.length)
+let discoverFilter: DiscoverFilter = initialHash === 'repertoire' || initialHash === 'offline' || (!initialHash && reviews().due.length)
   ? 'repertoire' : 'for-you';
 let shelfDay = 0;
 let dayTimer = 0;
@@ -131,7 +133,7 @@ let loopBars: [number, number] | null = null;
 let selectedBar: number | null = null;
 let selectedNote: NoteEvent | null = null;
 let activeRoutine: { routine: PracticeRoutine; stepIndex: number } | null = null;
-let compareStage: 'idle' | 'original' | 'mine' = 'idle';
+let playingTake: string | null = null;
 
 // Write / Ask state
 let writePromptText = '';
@@ -249,7 +251,7 @@ function stopAllAudio(): void {
   engine.stopPlayback();
   resetRun();
   recorder.stopTakePlayback();
-  compareStage = 'idle';
+  if (playingTake) showTakeStage(null);
   document.body.classList.remove('player-turn');
 }
 
@@ -322,6 +324,7 @@ function practiceList(): Lick[] {
 }
 
 function savePracticeEdit() {
+  recorder.stopRecording();
   // Keep the original fingering available when editing a starter or a transposition.
   if (!practiceLick.custom || practiceLick.key.tonic !== practiceBaseKey.tonic) {
     if (reviewQueue) leaveSet();
@@ -424,6 +427,7 @@ async function startCurrent() {
   clearTimeout(warmTimer);
   waitingForTap = false;
   recorder.stopTakePlayback();
+  if (playingTake) showTakeStage(null);
   const plan = makePlan();
   const options = view === 'practice' ? practiceOptions(plan) : {
     onEnd(error?: string) { refreshPlayButtons(); if (error) toast(error); },
@@ -479,6 +483,8 @@ function refreshPlayButtons(): void {
 /* ---------- Persistent Global Key Roller ---------- */
 
 function retunePractice(tonic: number) {
+  recorder.stopRecording();
+  if (playingTake) stopAllAudio();
   selectedNote = null;
   practiceLick = transposeLickToTonic(structuredClone(practiceSource), tonic);
 }
@@ -770,6 +776,7 @@ function openInPractice(lick: Lick, opts: { ear?: boolean; tonic?: number; revie
 /* ---------- Views ---------- */
 
 function renderShell(): void {
+  if (view !== 'practice') recorder.stopRecording();
   activeSheet?.destroy();
   activeSheet = null;
   const app = $('#app');
@@ -830,7 +837,7 @@ function renderDiscover(stage: HTMLElement): void {
   const filters = `<div class="filter-tabs">${tabs.map(([id, label]) =>
     `<button data-filter="${id}" aria-pressed="${discoverFilter === id}">${label}</button>`).join('')}</div>`;
   if (discoverFilter === 'repertoire') {
-    stage.innerHTML = `<div class="filter-strip">${filters}</div>` + shelfView(shelf);
+    stage.innerHTML = `<div class="filter-strip">${filters}<div id="all-takes">${takeButton()}</div></div>` + shelfView(shelf);
     return;
   }
 
@@ -961,6 +968,51 @@ function openTaste(confirmReset = false): void {
   if (!modal.open) modal.showModal();
 }
 
+function updateTakeControls() {
+  const all = document.getElementById('all-takes');
+  if (all) all.innerHTML = takeButton();
+  const panel = document.getElementById('take-panel');
+  if (!panel) return;
+  const state = recorder.recordingState();
+  const label = { idle: 'Record Me', requesting: 'Cancel', recording: 'Stop Rec', saving: 'Saving…' }[state];
+  $('#record-controls').innerHTML = `<button data-act="record" aria-pressed="${state === 'recording'}"
+    ${state === 'saving' ? 'disabled' : ''}>${label}</button>${takeButton(practiceOriginId)}`;
+  panel.innerHTML = recordPanel(latestTake(practiceOriginId, practiceLick.key), playingTake);
+  panel.hidden = !panel.innerHTML;
+}
+
+function showTakeStage(id: string | null) {
+  playingTake = id;
+  updateTakeControls();
+  refreshPlayButtons();
+}
+
+async function toggleRecording() {
+  if (recorder.recordingState() !== 'idle') {
+    recorder.stopRecording();
+    updateTakeControls();
+    return;
+  }
+  stopAllAudio();
+  if (autoNext) { autoNext = false; renderMain(); }
+  refreshPlayButtons();
+  try {
+    const take = await recorder.record({
+      lickId: practiceOriginId, title: practiceLick.title, key: { ...practiceLick.key },
+      tempo: practiceLick.tempo * practiceSpeedPct / 100,
+    }, updateTakeControls);
+    if (!take) return;
+    await refreshTakeIndex();
+    updateTakeControls();
+    toast(take.temporary ? 'Storage full or unavailable. Save the file from Takes before closing.' :
+      `Take saved · ${take.title} · ${keyName(take.key)}`);
+  } catch (error) {
+    toast(error instanceof DOMException && error.name === 'NotAllowedError'
+      ? 'Allow microphone access for Stringwork, then tap Record Me.'
+      : error instanceof Error ? error.message : 'Could not record. Check microphone access.');
+  }
+}
+
 function renderPractice(stage: HTMLElement): void {
   const solo = melodyActive(practiceLick);
   const mix = activePracticeMix();
@@ -971,7 +1023,7 @@ function renderPractice(stage: HTMLElement): void {
   const position = list.findIndex(l => l.id === practiceOriginId) + 1;
   const lastReview = reviewQueue && position === list.length;
   const saved = prog.shelf === 'favourite' || prog.shelf === 'repertoire';
-  const take = recorder.getLastTake();
+
   const nextButton = `<button class="next-piece" aria-label="${lastReview ? 'Finish reviews' : 'Next lick'}" data-act="next-piece"
     ${!reviewQueue && list.length < 2 ? 'disabled' : ''}>${lastReview ? 'Finish' : 'Next →'}</button>`;
   const playButton = `<button class="primary play-big" data-role="play-btn" data-idle-label="Play" data-act="play">${engine.isPlaying() ? 'Stop' : 'Play'}</button>`;
@@ -1034,24 +1086,6 @@ function renderPractice(stage: HTMLElement): void {
       })()
     : '';
 
-  const recHtml =
-    take || recorder.isRecording()
-      ? `<div class="rec-strip">
-          ${
-            recorder.isRecording()
-              ? `<span style="color:var(--clay);font-weight:600">● Recording acoustic mic… play the phrase, then tap Stop</span>
-                 <button class="clay" data-act="record">Stop recording</button>`
-              : `<div class="wave-bars">${take!.peaks.map((p) => `<i style="height:${Math.max(12, Math.round(p * 100))}%"></i>`).join('')}</div>
-                 <div class="deck-group">
-                   <button data-act="compare-orig" aria-pressed="${compareStage === 'original'}">Original</button>
-                   <button data-act="compare-mine" aria-pressed="${compareStage === 'mine'}">Mine (${take!.durationSec.toFixed(1)}s)</button>
-                   <button class="primary" data-act="compare-b2b">Back-to-Back</button>
-                   <button class="ghost" data-act="clear-take">Clear</button>
-                 </div>`
-          }
-        </div>`
-      : '';
-
   stage.innerHTML = `
     ${routineHtml}
     ${saved ? `<div class="review-nav">
@@ -1086,9 +1120,9 @@ function renderPractice(stage: HTMLElement): void {
     </div>
 
     ${contextHtml}
-    ${recHtml}
 
     ${saved ? `<div class="review-controls">${playButton}${grades}${nextButton}</div>` : ''}
+    <div id="take-panel" hidden></div>
     <section class="practice-deck">
       ${ramp || autoNext || mix === 'turns' ? `<div class="pass-status">
         <span>${ramp ? 'Start at ' + prefs.rampStart + '% · +5% per ' + (mix === 'turns' ? 'pair' : 'loop') + ' up to 100%' : autoNext ? 'Three plays per piece' : 'Take turns'}</span>
@@ -1118,13 +1152,14 @@ function renderPractice(stage: HTMLElement): void {
           <button data-mode="chords" aria-pressed="${mix === 'chords'}">Chords Only</button>
         </div>
         <div class="deck-group">
-          <button data-act="record" aria-pressed="${recorder.isRecording()}">${recorder.isRecording() ? 'Stop Rec' : 'Record Me'}</button>
+          <div class="deck-group" id="record-controls"></div>
           <button data-act="start-smart-session">Finger Session</button>
         </div>
       </div>
     </section>
   `;
 
+  updateTakeControls();
   refreshTempo();
   activeSheet = new TabSheet($('#practice-tab', stage), {
     onBar: (barIdx) => {
@@ -1347,7 +1382,8 @@ function openSoundModal(): void {
       <button class="ghost" data-act="close-modal">Done</button>
     </div>
 
-    <div class="sheet-section" style="border-top:0;margin-top:0;padding-top:0">
+    <section class="offline" aria-live="polite"></section>
+    <div class="sheet-section">
       <h3>Practice voice</h3>
       <button class="voice-option" data-set-voice="connected" aria-pressed="${s.voice === 'connected'}">
         <span><strong>Connected nylon</strong><small>Soft pull-offs, flowing slides and a lighter touch</small></span>
@@ -1406,13 +1442,14 @@ function openSoundModal(): void {
 
     <div class="sheet-section">
       <h3>Private Device Backup</h3>
-      <p style="margin:0;font-size:13.5px;color:var(--ink-soft)">Likes, taste weights, and 3-key progress live strictly on this device — never in GitHub. Export or import JSON to mirror between iPad and iPhone.</p>
+      <p style="margin:0;font-size:13.5px;color:var(--ink-soft)">Back up your saved licks, preferences and progress. Audio stays in this browser. Use Save file in Takes to keep a separate copy before clearing website data.</p>
       <div class="deck-group">
         <button data-act="export-backup">Export Private Backup</button>
         <button data-act="import-backup">Import Backup</button>
       </div>
     </div>
   `;
+  void mountOffline($('.offline', modal), () => savePreferences(prefs));
   if (!modal.open) modal.showModal();
 }
 
@@ -1847,44 +1884,34 @@ document.addEventListener('click', async (e) => {
       break;
     }
     case 'record':
-      if (recorder.isRecording()) {
-        await recorder.stopRecording();
-        toast('Recorded! Compare Original vs. Mine.');
-        renderMain();
-      } else {
-        try {
-          stopAllAudio();
-          await recorder.startRecording();
-          renderMain();
-        } catch (err) {
-          toast(err instanceof Error ? err.message : 'Microphone unavailable.');
+      await toggleRecording();
+      break;
+    case 'open-takes':
+      stopAllAudio();
+      refreshPlayButtons();
+      openTakes($<HTMLDialogElement>('#modal'), updateTakeControls, view === 'practice' ? practiceLick : undefined);
+      break;
+    case 'compare-orig':
+      await togglePlay();
+      break;
+    case 'compare-mine':
+    case 'compare-b2b': {
+      const take = latestTake(practiceOriginId, practiceLick.key);
+      const stopping = !!playingTake;
+      stopAllAudio();
+      refreshPlayButtons();
+      if (stopping || !take) break;
+      const request = audioRequest;
+      try {
+        await recorder.playTakes([take], showTakeStage, act === 'compare-b2b' ? makePlan() : undefined);
+      } catch {
+        if (request === audioRequest) {
+          showTakeStage(null);
+          toast('Could not play this take. Check the file in Takes.');
         }
       }
       break;
-    case 'compare-orig':
-      compareStage = 'original';
-      await togglePlay();
-      renderMain();
-      break;
-    case 'compare-mine':
-      compareStage = 'mine';
-      renderMain();
-      await recorder.playMyTake(() => {
-        compareStage = 'idle';
-        renderMain();
-      });
-      break;
-    case 'compare-b2b':
-      await recorder.playBackToBack(makePlan(), (st) => {
-        compareStage = st === 'done' ? 'idle' : st;
-        renderMain();
-      });
-      break;
-    case 'clear-take':
-      recorder.clearTake();
-      compareStage = 'idle';
-      renderMain();
-      break;
+    }
     case 'start-smart-session':
       stopAllAudio();
       leaveSet();
@@ -2146,7 +2173,11 @@ function startPlayheadLoop(): void {
 }
 
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden && engine.isPlaying()) {
+  if (document.hidden) {
+    recorder.stopRecording();
+    updateTakeControls();
+  } else void refreshTakeIndex().then(updateTakeControls);
+  if (document.hidden && (engine.isPlaying() || playingTake)) {
     stopAllAudio();
     refreshPlayButtons();
   } else if (!document.hidden && startWhenVisible) {
@@ -2159,8 +2190,14 @@ document.addEventListener('visibilitychange', () => {
 window.addEventListener('hashchange', () => {
   if (location.hash === '#repertoire') showDiscovery('repertoire');
   if (location.hash === '#discover') showDiscovery('for-you');
+  if (location.hash === '#offline') {
+    showDiscovery('repertoire');
+    openSoundModal();
+  }
 });
 
 renderShell();
+if (initialHash === 'offline') openSoundModal();
+void refreshTakeIndex().then(updateTakeControls);
 
 if (prefs.sound.studioEndpoint) void engine.probeStudioBridge();
