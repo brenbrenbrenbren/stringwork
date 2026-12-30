@@ -82,19 +82,27 @@ export class TabSheet {
   private footH = 34;
   private rowH = 54 + 18 * 5 + 34;
   private activeRow = -1;
+  private compactHeight = 0;
+  private rowsPerPage = 1;
+  private pages = 1;
+  private page = 0;
   private observer: ResizeObserver;
   private resizeFrame = 0;
 
   constructor(
     private host: HTMLElement,
-    private handlers: { onBar?: (barIndex: number) => void; onNote?: (note: NoteEvent, barIndex: number) => void } = {},
+    private handlers: {
+      onBar?: (barIndex: number) => void;
+      onNote?: (note: NoteEvent, barIndex: number) => void;
+      onPage?: (index: number, count: number) => void;
+    } = {},
   ) {
     host.append(this.svg);
     this.svg.addEventListener('click', (e) => this.handleClick(e));
-    // Redrawing the score changes its height. Only a change of width needs
-    // a new layout, and WebKit must finish its current resize delivery first.
+    // Discover has a fixed viewport. Other views grow with the score.
     this.observer = new ResizeObserver(() => {
-      if (this.resizeFrame || this.host.clientWidth === Number(this.svg.getAttribute('width'))) return;
+      const sameHeight = !this.state?.compact || this.compactHeight === this.host.clientHeight;
+      if (this.resizeFrame || (sameHeight && this.host.clientWidth === Number(this.svg.getAttribute('width')))) return;
       this.resizeFrame = requestAnimationFrame(() => {
         this.resizeFrame = 0;
         this.draw();
@@ -111,11 +119,26 @@ export class TabSheet {
 
   update(next: TabRenderState): void {
     this.state = next;
+    this.page = 0;
     this.gap = next.compact ? 16 : 19;
     this.headH = next.compact ? 54 : 62;
     this.footH = next.compact ? 28 : 34;
     this.rowH = this.headH + this.gap * 5 + this.footH;
     this.draw();
+  }
+
+  movePage(delta: number): void {
+    if (!this.state?.compact) return;
+    this.setPage(Math.max(0, Math.min(this.pages - 1, this.page + delta)));
+  }
+
+  private setPage(index: number): void {
+    this.page = index;
+    const y = index * this.rowsPerPage * this.rowH;
+    const h = Math.min(this.rowsPerPage, Math.ceil(this.state!.bars.length / this.across) - index * this.rowsPerPage) * this.rowH + 6;
+    this.svg.setAttribute('viewBox', `0 ${y} ${this.host.clientWidth} ${h}`);
+    this.svg.setAttribute('height', String(h));
+    this.handlers.onPage?.(index, this.pages);
   }
 
   private beatX(beat: number): number {
@@ -170,11 +193,23 @@ export class TabSheet {
     const avail = width - this.leftGutter - 4;
     const candidates = s.bars.length === 5 ? [5, 4, 2, 1] : [4, 2, 1];
     this.across = candidates.find((cols) => cols <= s.bars.length && avail / cols >= minBarW) ?? 1;
+    if (s.compact && this.host.clientHeight >= 390 && s.bars.length === 4) this.across = Math.min(2, this.across);
     if (s.bars.length < this.across) this.across = Math.max(1, s.bars.length);
     this.barWidth = avail / this.across;
     this.positions = spacing.map(b => b.layout(this.barWidth));
 
     const rows = Math.ceil(s.bars.length / this.across);
+    if (s.compact) {
+      this.compactHeight = this.host.clientHeight;
+      const height = Math.max(124, this.compactHeight - 6);
+      this.rowsPerPage = Math.max(1, Math.min(rows, Math.floor(height / 153)));
+      this.pages = Math.ceil(rows / this.rowsPerPage);
+      const available = height / this.rowsPerPage;
+      this.headH = available < 155 ? 44 : 55;
+      this.footH = available < 155 ? 20 : 27;
+      this.gap = Math.min(25, Math.floor((available - this.headH - this.footH) / 5));
+      this.rowH = this.headH + this.gap * 5 + this.footH;
+    }
     const totalH = rows * this.rowH + 6;
     this.svg.setAttribute('viewBox', `0 0 ${width} ${totalH}`);
     this.svg.setAttribute('width', String(width));
@@ -341,6 +376,7 @@ export class TabSheet {
     });
 
     this.svg.replaceChildren(...nodes, this.playhead);
+    if (s.compact) this.setPage(Math.min(this.pages - 1, this.page));
     this.activeRow = -1;
   }
 
@@ -363,6 +399,11 @@ export class TabSheet {
     const row = Math.floor(barIdx / this.across);
     if (row !== this.activeRow) {
       this.activeRow = row;
+      if (s.compact) {
+        const page = Math.floor(row / this.rowsPerPage);
+        if (page !== this.page) this.setPage(page);
+        return;
+      }
       const scroller = this.host.closest('.tab-scroll');
       if (scroller && scroller.scrollHeight > scroller.clientHeight + 12) {
         scroller.scrollTo({ top: Math.max(0, row * this.rowH - 24), behavior: 'smooth' });

@@ -59,9 +59,8 @@ try {
     check('iPad Discover: shows chords + Nashville numbers', chordsBefore.includes('A') && chordsBefore.includes('1'), chordsBefore);
     if (out) await page.screenshot({ path: `${out}/ipad_discover.png` });
 
-    // Click Play and confirm real audio waveform plays out of our acoustic guitar samples!
-    await page.click('[data-act="play"]');
-    await page.waitForTimeout(1400);
+    // This browser explicitly allows autoplay. Verify output before the first gesture.
+    await page.waitForFunction(() => window.__peakAudio() > .01, null, { timeout: 7000 });
     const peak = await page.evaluate(() => window.__peakAudio());
     check('iPad Discover: real acoustic audio plays', peak > 0.01, `peak=${peak.toFixed(4)}`);
     await page.click('[data-act="play"]'); // stop

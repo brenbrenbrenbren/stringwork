@@ -16,7 +16,9 @@ import {
   isFullyMastered,
   rankDiscoverFeed,
   recordPracticeRep,
-  summarizeTaste,
+  describeLick,
+  tasteSummary,
+  traitName,
   updateTasteWeights,
 } from './core/taste';
 import {
@@ -47,6 +49,7 @@ import type {
 import { interpretPlainRequest, nudgeNote, shiftNoteStrings, transposeLickToTonic, writeBars } from './core/writer';
 import { exportPrivateBackup, importPrivateBackup, loadPreferences, savePreferences } from './ui/store';
 import { openLineEditor } from './ui/bring';
+import { icon, swipeControls, wireCardSwipe } from './ui/discover';
 import { TabSheet } from './ui/tab';
 
 type View = 'discover' | 'practice' | 'write';
@@ -94,6 +97,10 @@ let undoSwipe: (() => void) | undefined;
 let moreLines: Lick[] = [];
 let cardListenStart = 0;
 let cardHeardSec = 0;
+let waitingForTap = false;
+let startWhenVisible = false;
+let audioRequest = 0;
+let warmTimer = 0;
 
 // Active Practice state
 let practiceSource = connectedExample ? PICKED_RUN : audition || melodyExample
@@ -200,6 +207,8 @@ function resetRun() {
 }
 
 function stopAllAudio(): void {
+  audioRequest++;
+  clearTimeout(warmTimer);
   if (cardListenStart) {
     cardHeardSec += (Date.now() - cardListenStart) / 1000;
     cardListenStart = 0;
@@ -351,7 +360,19 @@ function practiceOptions(initial: engine.PlayPlan): engine.PlaybackOptions {
   };
 }
 
+function startCard() {
+  if (view !== 'discover' || !document.getElementById('swipe-card')) return;
+  startWhenVisible = document.hidden;
+  if (startWhenVisible) return;
+  void startCurrent();
+}
+
 async function startCurrent() {
+  const card = view === 'discover' ? getDiscoverCards()[0]?.lick : undefined;
+  if (view === 'discover' && (!card || !document.getElementById('swipe-card'))) return;
+  const request = ++audioRequest;
+  clearTimeout(warmTimer);
+  waitingForTap = false;
   recorder.stopTakePlayback();
   const plan = makePlan();
   const options = view === 'practice' ? practiceOptions(plan) : {
@@ -361,12 +382,22 @@ async function startCurrent() {
     const started = engine.startPlayback(plan, options);
     refreshPlayButtons();
     await started;
+    if (request !== audioRequest) return;
     if (engine.isPlaying()) {
-      if (view === 'discover' && !cardListenStart) cardListenStart = Date.now();
+      if (card) {
+        if (!cardListenStart) cardListenStart = Date.now();
+        // Give the current line priority. Warm the likely next notes for both
+        // directions only after the first attack has reached the player.
+        warmTimer = window.setTimeout(() => warmNextCards(card), 320);
+      }
       startPlayheadLoop();
     }
   } catch (err) {
-    toast(err instanceof Error ? err.message : 'Audio failed to load.');
+    if (request !== audioRequest) return;
+    if (card && err instanceof engine.AudioLocked) {
+      waitingForTap = true;
+      void engine.warmGuitar(plan).catch(() => {});
+    } else toast(err instanceof Error ? err.message : 'Audio failed to load.');
   }
   refreshPlayButtons();
 }
@@ -376,7 +407,7 @@ function refreshAudio() {
 }
 
 async function togglePlay(): Promise<void> {
-  if (engine.isPlaying()) {
+  if (engine.isPlaying() && !engine.awaitingGesture()) {
     stopAllAudio();
     refreshPlayButtons();
   } else {
@@ -386,7 +417,9 @@ async function togglePlay(): Promise<void> {
 }
 
 function refreshPlayButtons(): void {
-  const playing = engine.isPlaying();
+  const playing = engine.isPlaying() && !engine.awaitingGesture();
+  const instruction = document.getElementById('listen-hint');
+  if (instruction) instruction.textContent = waitingForTap ? 'Tap the card to start the sound' : instruction.dataset.hint!;
   document.querySelectorAll<HTMLButtonElement>('[data-role="play-btn"]').forEach((btn) => {
     btn.textContent = playing ? 'Stop' : btn.dataset.idleLabel || 'Play';
     btn.classList.toggle('primary', !playing);
@@ -515,7 +548,7 @@ function wireRoller(): void {
 
 /* ---------- Discover Logic ---------- */
 
-function getDiscoverCards(): { lick: Lick; reason: string }[] {
+function getDiscoverCards(forecast?: { skip: string; weights: Record<string, number> }): { lick: Lick; reason: string }[] {
   if (discoverFilter === 'repertoire') {
     const keptIds = Object.values(prefs.progress)
       .filter((p) => p.shelf === 'repertoire' || p.shelf === 'favourite')
@@ -532,10 +565,29 @@ function getDiscoverCards(): { lick: Lick; reason: string }[] {
   const catalog = discoverFilter === 'later'
     ? allCatalog().filter(l => prefs.progress[l.id]?.shelf === 'later')
     : [...STARTER_REPERTOIRE, ...moreLines];
-  const candidates = catalog.filter(l => !skipped.has(l.id) && (prefs.sound.voice !== 'violin' || fitsViolin(l)));
-  return rankDiscoverFeed(candidates, prefs.tasteWeights,
+  const candidates = catalog.filter(l => l.id !== forecast?.skip && !skipped.has(l.id) && (prefs.sound.voice !== 'violin' || fitsViolin(l)));
+  return rankDiscoverFeed(candidates, forecast?.weights ?? prefs.tasteWeights,
     replayReviewed || discoverFilter === 'later' ? [] : prefs.swipes,
-    discoverFilter === 'later' ? 'for-you' : discoverFilter);
+    discoverFilter === 'later' ? 'for-you' : discoverFilter, prefs.tasteCount + (forecast ? 1 : 0));
+}
+
+function warmNextCards(current: Lick) {
+  if (view !== 'discover' || document.hidden || getDiscoverCards()[0]?.lick.id !== current.id) return;
+  const connection = (navigator as Navigator & {connection?: {saveData?: boolean}}).connection;
+  if (connection?.saveData) return;
+  const seen = new Set<string>();
+  for (const verdict of ['like', 'pass'] as const) {
+    const weights = updateTasteWeights(prefs.tasteWeights, describeLick(current).features, verdict, 2);
+    const next = getDiscoverCards({ skip: current.id, weights })[0]?.lick;
+    if (!next || seen.has(next.id)) continue;
+    seen.add(next.id);
+    const line = transposeLickToTonic(next, prefs.homeTonic);
+    void engine.warmGuitar({
+      tempo: line.tempo * cardSpeedPct / 100, beats: line.beats, voice: selectedVoice(),
+      notes: playingBars(line).flatMap(b => b.notes), spans: spansOf(line.chords, line.beats),
+      mode: hasCardBacking(line) ? 'both' : 'lead', loop: [0, line.bars.length * line.beats],
+    }).catch(() => {}); // A failed prediction never interrupts the current card.
+  }
 }
 
 function resetDiscovery(filter: DiscoverFilter) {
@@ -546,14 +598,17 @@ function resetDiscovery(filter: DiscoverFilter) {
   replayReviewed = false;
   undoSwipe = undefined;
   renderMain();
+  startCard();
 }
 
 function writeMoreLines() {
-  // Optional, playable variations, kept in memory until the player saves one.
-  const source = [...STARTER_REPERTOIRE].filter(l => ['fiddle','arpeggio','skip','thirds','sixths','melody','steel'].includes(l.wish.style));
-  const order = rankDiscoverFeed(source, prefs.tasteWeights, [], 'for-you');
+  // Only after opting in. Leave two contrasting templates in each new set.
+  const order = rankDiscoverFeed(STARTER_REPERTOIRE, prefs.tasteWeights, [], 'for-you');
+  const alternatives = order.slice(4);
+  const start = Math.floor(Math.random() * alternatives.length);
+  const seeds = [...order.slice(0, 4), alternatives[start], alternatives[(start + 1) % alternatives.length]];
   const stamp = Date.now().toString(36);
-  const next = order.slice(0, 6).map(({lick}, index) => {
+  const next = seeds.map(({lick}, index) => {
     const l = structuredClone(lick);
     l.id = 'take-' + stamp + '-' + index;
     l.title = lick.title + ' · variation';
@@ -566,21 +621,20 @@ function writeMoreLines() {
     return l;
   });
   moreLines = next;
-  resetDiscovery('for-you');
 }
 
 
 function handleSwipe(lick: Lick, verdict: SwipeVerdict): void {
-  const resume = engine.isPlaying();
   stopAllAudio();
   const listened = Math.round(cardHeardSec);
   cardHeardSec = 0;
   const previous = { weights: prefs.tasteWeights, swipes: prefs.swipes, progress: prefs.progress[lick.id],
-    custom: prefs.customLicks, filter: discoverFilter, replay: replayReviewed, seen: new Set(skipped) };
+    count: prefs.tasteCount, lines: moreLines, custom: prefs.customLicks, filter: discoverFilter, replay: replayReviewed, seen: new Set(skipped) };
   undoSwipe = () => {
-    const continueListening = engine.isPlaying() || (resume && getDiscoverCards().length === 0);
     stopAllAudio();
     cardHeardSec = listened;
+    moreLines = previous.lines;
+    prefs.tasteCount = previous.count;
     prefs.tasteWeights = previous.weights;
     prefs.swipes = previous.swipes;
     prefs.customLicks = previous.custom;
@@ -592,16 +646,19 @@ function handleSwipe(lick: Lick, verdict: SwipeVerdict): void {
     undoSwipe = undefined;
     persist();
     renderMain();
-    if (continueListening) void startCurrent();
+    toast('Swipe undone');
+    startCard();
   };
   skipped.add(lick.id);
 
-  prefs.tasteWeights = updateTasteWeights(prefs.tasteWeights, lick.features, verdict, listened);
+  const { features } = describeLick(lick);
+  prefs.tasteWeights = updateTasteWeights(prefs.tasteWeights, features, verdict, listened);
+  if (verdict !== 'later') prefs.tasteCount++;
   // Retain the latest starter ratings when old, one-off variations age out.
   const history = prefs.swipes.filter(s => s.id !== lick.id);
   const older = history.slice(0, -300).filter(s => STARTER_REPERTOIRE.some(l => l.id === s.id));
   prefs.swipes = [...older, ...history.slice(-300),
-    { id: lick.id, verdict, at: Date.now(), listenedSec: listened, features: lick.features }];
+    { id: lick.id, verdict, at: Date.now(), listenedSec: listened, features }];
 
   if (verdict === 'like' || verdict === 'favourite' || verdict === 'later') {
     if (lick.custom && !prefs.customLicks.some(l => l.id === lick.id)) prefs.customLicks = [structuredClone(lick), ...prefs.customLicks];
@@ -609,22 +666,22 @@ function handleSwipe(lick: Lick, verdict: SwipeVerdict): void {
     prefs.progress[lick.id] = prefs.progress[lick.id]
       ? { ...prefs.progress[lick.id], shelf, updatedAt: Date.now() }
       : createProgress(lick.id, shelf);
-  } else if (prefs.progress[lick.id]) {
+  } else if (prefs.progress[lick.id]?.shelf === 'later') {
     prefs.progress[lick.id] = {...prefs.progress[lick.id], shelf:'practice', updatedAt:Date.now()};
   }
   persist();
 
   const label =
     verdict === 'favourite'
-      ? 'Starred in Repertoire'
+      ? 'Loved · saved to Repertoire'
       : verdict === 'like'
         ? 'Added to Repertoire'
         : verdict === 'later'
           ? 'Saved for later'
-          : 'Passed';
+          : 'Skipped';
   toast(label);
   renderMain();
-  if (resume && getDiscoverCards().length) void startCurrent();
+  startCard();
 }
 
 function openInPractice(lick: Lick, opts: { ear?: boolean; tonic?: number } = {}): void {
@@ -683,6 +740,7 @@ function renderShell(): void {
   `;
   wireRoller();
   renderMain();
+  startCard();
 }
 
 function renderMain(): void {
@@ -690,6 +748,7 @@ function renderMain(): void {
   activeSheet = null;
   refreshSoundLabel();
   const stage = $('#stage');
+  $('#app').classList.toggle('discovering', view === 'discover' && discoverFilter !== 'repertoire');
   if (view === 'discover') renderDiscover(stage);
   else if (view === 'practice') renderPractice(stage);
   else renderWrite(stage);
@@ -698,19 +757,22 @@ function renderMain(): void {
 function renderDiscover(stage: HTMLElement): void {
   const repCount = Object.values(prefs.progress).filter((p) => p.shelf === 'repertoire' || p.shelf === 'favourite').length;
   const laterCount = Object.values(prefs.progress).filter((p) => p.shelf === 'later').length;
-  const traits = summarizeTaste(prefs.tasteWeights);
 
   const tabs: [DiscoverFilter, string][] = [
     ['for-you', 'For You'],
-    ['runs', 'Runs'],
-    ['later', `Later${laterCount ? ` · ${laterCount}` : ''}`],
     ['repertoire', `Repertoire${repCount ? ` · ${repCount}` : ''}`],
+    ['later', `Later${laterCount ? ` · ${laterCount}` : ''}`],
+    ['runs', 'Runs'],
     ['fiddle', 'Fiddle'],
     ['solos', 'Solos'],
     ['speed', 'Speed'],
   ];
 
-  const feed = getDiscoverCards();
+  let feed = getDiscoverCards();
+  if (!feed.length && prefs.freshVariations && discoverFilter === 'for-you' && !replayReviewed) {
+    writeMoreLines();
+    feed = getDiscoverCards();
+  }
 
   if (discoverFilter === 'repertoire') {
     stage.innerHTML = `
@@ -732,7 +794,7 @@ function renderDiscover(stage: HTMLElement): void {
                 </button>`;
               })
               .join('')}</div>`
-          : `<div class="discover-card"><h2 class="card-title">Your repertoire starts here</h2><p class="card-sub">Swipe right or tap Keep on any card in Discover to build a repertoire tailored to your hands.</p><div><button class="primary" data-filter="for-you">Back to Discover</button></div></div>`
+          : `<div class="discover-card"><h2 class="card-title">Your repertoire starts here</h2><p class="card-sub">Swipe right or tap Like on any card in Discover to build a repertoire tailored to your hands.</p><div><button class="primary" data-filter="for-you">Back to Discover</button></div></div>`
       }
     `;
     return;
@@ -741,16 +803,17 @@ function renderDiscover(stage: HTMLElement): void {
   const top = feed[0];
   const strip = `<div class="filter-strip">
     <div class="filter-tabs">${tabs.map(([id, label]) => `<button data-filter="${id}" aria-pressed="${discoverFilter === id}">${label}</button>`).join('')}</div>
-    ${undoSwipe ? '<button class="ghost undo" data-act="undo-swipe">↶ Undo</button>' : ''}
+    <button class="ghost taste-toggle" data-act="open-taste">${icon('taste')} Taste</button>
     </div>`;
   if (!top) {
     const later = discoverFilter === 'later';
     stage.innerHTML = strip + `<div class="discover-card done-card">
       <h2 class="card-title">${later ? 'Nothing waiting for another listen' : 'You’ve reached the end of this set'}</h2>
-      <p class="card-sub">${prefs.sound.voice === 'violin' ? 'Only lines within violin range appear here. Switch to guitar for lower notes.' : later ? 'Choose Unsure on a line to come back to it here.' : repCount ? 'Your saved lines are ready in Repertoire.' : 'Try another set or write a line over your own chords.'}</p>
+      <p class="card-sub">${prefs.sound.voice === 'violin' ? 'Only lines within violin range appear here. Switch to guitar for lower notes.' : later ? 'Tap Later on a line to come back to it here.' : repCount ? 'Your saved lines are ready in Repertoire.' : 'Try another set or write a line over your own chords.'}</p>
       <div class="deck-group">
+        ${undoSwipe ? '<button data-act="undo-swipe">↶ Undo</button>' : ''}
         ${later || discoverFilter !== 'for-you' ? '<button data-filter="for-you">For You</button>' : ''}
-        ${discoverFilter === 'for-you' ? '<button class="primary" data-act="more-lines">Write six variations</button>' : ''}
+        ${discoverFilter === 'for-you' ? '<button class="primary" data-act="more-lines">Keep going with fresh variations</button>' : ''}
         ${!later ? '<button data-act="review-again">Listen again</button>' : ''}
         ${repCount ? '<button data-filter="repertoire">Open Repertoire</button>' : ''}
       </div>
@@ -761,51 +824,51 @@ function renderDiscover(stage: HTMLElement): void {
   const cardLick = transposeLickToTonic(top.lick, prefs.homeTonic);
   const effectiveBpm = Math.round((cardLick.tempo * cardSpeedPct) / 100);
 
+  const details = describeLick(top.lick);
+  const subtitle = [traitName(details.level), ...details.techniques.slice(0, 2)].join(' · ');
+  const hint = top.reason || (prefs.tasteCount < 3 ? '← Skip     ↑ Love     Like →' : subtitle);
   stage.innerHTML = `
     ${strip}
-
     <div class="card-stack">
-      <article class="discover-card" id="swipe-card">
-        <span class="swipe-badge keep" id="badge-keep">Keep</span>
-        <span class="swipe-badge pass" id="badge-pass">Pass</span>
-
-        <div class="card-meta">
+      <article id="swipe-card" data-id="${esc(top.lick.id)}" aria-labelledby="line-name">
+        <div class="swipe-badge" aria-hidden="true"></div>
+        <header class="line-meta">
           <div>
-            <div class="card-kicker">${esc(top.lick.touchstone)} · ${cardLick.beats}/4 · ${effectiveBpm} BPM</div>
-            <h1 class="card-title">${esc(cardLick.title)}</h1>
-
+            <div class="line-kicker">${esc(traitName(details.style))} <span>·</span> ${effectiveBpm} bpm <span>·</span> ${cardLick.beats}/4</div>
+            <h1 class="card-title" id="line-name" aria-live="polite">${esc(cardLick.title)}</h1>
           </div>
-          <button class="ghost" data-act="open-card-practice">Practice →</button>
-        </div>
-
-        <div class="card-description">${esc(top.lick.teaches)}</div>
-
-        <div class="tab-box"><div class="tab-scroll" id="discover-tab"></div></div>
-
-        <div class="card-controls">
-          <div class="card-play-group">
-            <button class="primary play-big" data-role="play-btn" data-idle-label="Play" data-act="play">${engine.isPlaying() ? 'Stop' : 'Play'}</button>
-            <button data-act="card-speed" aria-pressed="${cardSpeedPct < 100}">${cardSpeedPct}%</button>
-            ${melodyButton(cardLick)}
-            <button data-act="card-backing" aria-pressed="${hasCardBacking(cardLick)}">Chords</button>
+          <button data-act="open-card-practice">Practice ↗</button>
+        </header>
+        <p class="card-description">${esc(top.lick.teaches)}</p>
+        <div class="tab-scroll" id="discover-tab"></div>
+        <div class="card-caption">
+          <div id="listen-hint" data-hint="${esc(hint)}">${esc(waitingForTap ? 'Tap the card to start the sound' : hint)}</div>
+          <div class="score-pages" hidden>
+            <button data-act="score-prev" aria-label="Previous tab page">${icon('prev')}</button>
+            <span></span>
+            <button data-act="score-next" aria-label="Next tab page">${icon('next')}</button>
           </div>
-          <span class="card-reason">${prefs.sound.voice === 'violin' ? feed.length + ' in violin range' : feed.length === 1 ? 'Last in this set' : feed.length + ' left'}</span>
         </div>
-
-
+        <div class="card-play-group">
+          <button class="primary play-big" data-role="play-btn" data-idle-label="Play" data-act="play">${engine.isPlaying() ? 'Stop' : 'Play'}</button>
+          <button data-act="card-speed" aria-pressed="${cardSpeedPct < 100}">${cardSpeedPct}%</button>
+          ${melodyButton(cardLick)}
+          <button data-act="card-backing" aria-pressed="${hasCardBacking(cardLick)}">Chords</button>
+        </div>
       </article>
-
-      <div class="swipe-bar">
-        <button class="clay" data-swipe="pass">Pass</button>
-        <button data-swipe="later">Unsure</button>
-        <button data-swipe="favourite">★ Favourite</button>
-        <button class="sage" data-swipe="like">Keep</button>
-      </div>
-      <p class="swipe-hint">${prefs.swipes.length ? esc(top.reason || (traits.length ? 'More ' + traits.slice(0,2).join(' · ') : '')) : 'Swipe left to pass or right to keep. While playing, the next line starts on its own.'}</p>
+      ${swipeControls(!!undoSwipe)}
     </div>
   `;
 
-  activeSheet = new TabSheet($('#discover-tab', stage));
+  const pager = $('.score-pages', stage);
+  activeSheet = new TabSheet($('#discover-tab', stage), {
+    onPage(index, count) {
+      pager.hidden = count < 2;
+      $('span', pager).textContent = (index + 1) + ' / ' + count;
+      $<HTMLButtonElement>('[data-act="score-prev"]', pager).disabled = index === 0;
+      $<HTMLButtonElement>('[data-act="score-next"]', pager).disabled = index === count - 1;
+    },
+  });
   activeSheet.update({
     bars: playingBars(cardLick), layoutBars: cardLick.bars,
     spans: spansOf(cardLick.chords, cardLick.beats),
@@ -818,51 +881,44 @@ function renderDiscover(stage: HTMLElement): void {
     compact: true,
   });
 
-  wireCardSwipe(top.lick);
+  wireCardSwipe($('#swipe-card', stage), verdict => handleSwipe(top.lick, verdict), () => {
+    if (!engine.isPlaying() || engine.awaitingGesture() || waitingForTap) startCard();
+  }, () => {
+    if (waitingForTap || engine.awaitingGesture()) void engine.getAudioContext().resume().catch(() => {});
+  });
 }
 
-function wireCardSwipe(lick: Lick): void {
-  const card = document.getElementById('swipe-card');
-  if (!card) return;
-  const keepBadge = document.getElementById('badge-keep')!;
-  const passBadge = document.getElementById('badge-pass')!;
-
-  let start: {x:number; y:number; id:number} | undefined;
-  let dx = 0;
-  const clear = () => {
-    start = undefined;
-    dx = 0;
-    card.classList.remove('dragging','swiping-right','swiping-left');
-    keepBadge.style.opacity = passBadge.style.opacity = '0';
-    card.style.transform = '';
-  };
-  card.addEventListener('pointerdown', e => {
-    if (!e.isPrimary || e.button !== 0 || (e.target as Element).closest('button')) return;
-    start = {x:e.clientX,y:e.clientY,id:e.pointerId};
-    card.setPointerCapture(e.pointerId);
-    card.classList.add('dragging');
-  });
-  card.addEventListener('pointermove', e => {
-    if (!start || e.pointerId !== start.id) return;
-    const mx = e.clientX - start.x;
-    const my = e.clientY - start.y;
-    if (!dx && Math.abs(my) > Math.abs(mx) && Math.abs(my) > 9) return clear();
-    if (!dx && Math.abs(mx) < 10) return;
-    dx = mx;
-    card.style.transform = `translateX(${dx * .68}px) rotate(${dx*.012}deg)`;
-    card.classList.toggle('swiping-right',dx>24);
-    card.classList.toggle('swiping-left',dx< -24);
-    keepBadge.style.opacity = String(Math.min(1,Math.max(0,dx/80)));
-    passBadge.style.opacity = String(Math.min(1,Math.max(0,-dx/80)));
-  });
-  card.addEventListener('pointercancel',clear);
-  card.addEventListener('lostpointercapture',clear);
-  card.addEventListener('pointerup', e => {
-    if (!start || e.pointerId !== start.id) return;
-    const intent = dx;
-    clear();
-    if (Math.abs(intent) >= Math.min(95, card.clientWidth * .2)) handleSwipe(lick, intent > 0 ? 'like' : 'pass');
-  });
+function openTaste(confirmReset = false): void {
+  const modal = $<HTMLDialogElement>('#modal');
+  if (!modal.open) {
+    const resume = engine.isPlaying();
+    stopAllAudio();
+    refreshPlayButtons();
+    modal.addEventListener('close', () => { if (resume) startCard(); }, { once: true });
+  }
+  const count = prefs.tasteCount;
+  const rows = tasteSummary(prefs.tasteWeights);
+  modal.innerHTML = `
+    <div class="sheet-head">
+      <h2>Your taste</h2>
+      <button data-act="close-modal">Done</button>
+    </div>
+    <p class="taste-note">${count ? count + (count === 1 ? ' rating' : ' ratings') + ' on this device' : 'No ratings yet'} · Love counts twice. Quick skips count less. Later keeps a line unrated.</p>
+    ${count ? `<table class="taste-table">
+      <thead><tr><th></th><th>More of</th><th>Less of</th></tr></thead>
+      <tbody>${rows.map(r => `<tr><th scope="row">${r.label}</th><td>${esc(r.more.join(', ') || '—')}</td><td>${esc(r.less.join(', ') || '—')}</td></tr>`).join('')}</tbody>
+    </table>` : '<p>Swipe right to like a line, left to skip it, or up to love it. Your preferences for style, feel, tempo, difficulty and technique will appear here.</p>'}
+    <p class="taste-note">For You looks for a change of feel every fifth pick. Difficulty reflects note speed, double stops and fret jumps at the original tempo.</p>
+    <button class="voice-option" data-act="toggle-variations" aria-pressed="${prefs.freshVariations}">
+      <span><strong>Fresh variations</strong><small>Keep For You going with new lines after the original set.</small></span>
+      <span>${prefs.freshVariations ? 'On' : 'Off'}</span>
+    </button>
+    <div class="sheet-section">
+      ${confirmReset ? `<p>Clear your taste profile? Your Repertoire, Later, skipped lines and practice progress will stay as they are.</p>
+        <div class="deck-group"><button data-act="cancel-reset">Cancel</button><button class="clay" data-act="confirm-reset">Clear preferences</button></div>`
+        : `<button class="ghost" data-act="reset-taste" ${count ? '' : 'disabled'}>Reset taste</button>`}
+    </div>`;
+  if (!modal.open) modal.showModal();
 }
 
 function renderPractice(stage: HTMLElement): void {
@@ -1393,6 +1449,7 @@ document.addEventListener('click', async (e) => {
     autoNext = false;
     undoSwipe = undefined;
     view = target.dataset.nav as View;
+    if (view === 'discover') cardHeardSec = 0;
     renderShell();
     return;
   }
@@ -1552,14 +1609,48 @@ document.addEventListener('click', async (e) => {
     case 'undo-swipe':
       undoSwipe?.();
       break;
+    case 'score-prev':
+    case 'score-next':
+      stopAllAudio();
+      refreshPlayButtons();
+      activeSheet?.movePage(act === 'score-prev' ? -1 : 1);
+      break;
+    case 'open-taste':
+    case 'cancel-reset':
+      openTaste();
+      break;
+    case 'reset-taste':
+      openTaste(true);
+      break;
+    case 'confirm-reset':
+      prefs.tasteWeights = {};
+      prefs.tasteCount = 0;
+      undoSwipe = undefined;
+      moreLines = [];
+      cardHeardSec = 0;
+      persist();
+      renderMain();
+      openTaste();
+      break;
+    case 'toggle-variations':
+      prefs.freshVariations = !prefs.freshVariations;
+      if (!prefs.freshVariations) moreLines = [];
+      undoSwipe = undefined;
+      persist();
+      renderMain();
+      openTaste();
+      break;
     case 'review-again':
       skipped.clear();
       replayReviewed = true;
       undoSwipe = undefined;
       renderMain();
+      startCard();
       break;
     case 'more-lines':
-      writeMoreLines();
+      prefs.freshVariations = true;
+      persist();
+      resetDiscovery('for-you');
       break;
     case 'toggle-melody': {
       const { lick } = currentLickForPlayback();
@@ -1963,6 +2054,9 @@ document.addEventListener('visibilitychange', () => {
   if (document.hidden && engine.isPlaying()) {
     stopAllAudio();
     refreshPlayButtons();
+  } else if (!document.hidden && startWhenVisible) {
+    startWhenVisible = false;
+    startCard();
   }
 });
 

@@ -151,6 +151,8 @@ export interface AppPreferences {
   sound: SoundConfig;
   footswitch: FootswitchMap;
   tasteWeights: Record<string, number>;
+  tasteCount: number; // ratings since the latest taste reset
+  freshVariations: boolean;
   swipes: SwipeRecord[];
   progress: Record<string, LickProgress>;
   customLicks: Lick[];

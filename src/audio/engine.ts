@@ -626,13 +626,42 @@ async function queueNext(player: Transport) {
   }
 }
 
+// A blocked resume may remain pending indefinitely. Return control to the
+// player so the next tap can resume the same context inside a user gesture.
+export class AudioLocked extends Error {}
+
+async function resumeAudio(c: AudioContext) {
+  const active = () => c.state === 'running';
+  if (active()) return;
+  const locked = new AudioLocked('Tap Play to start the sound.');
+  let timeout = 0;
+  try {
+    await Promise.race([
+      c.resume(),
+      new Promise<never>((_, reject) => { timeout = window.setTimeout(() => reject(locked), 420); }),
+    ]);
+    if (!active()) throw locked;
+  } catch (error) {
+    if (error instanceof DOMException && error.name === 'NotAllowedError') throw locked;
+    throw error;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+/** Fetch only the local guitar notes. No studio renders or audible sources. */
+export async function warmGuitar(plan: PlayPlan): Promise<void> {
+  if (plan.voice !== 'connected' && !isSampledGuitar(plan.voice)) return;
+  await prepareHits(plan, 0);
+}
+
 export async function startPlayback(plan: PlayPlan, options: PlaybackOptions = {}): Promise<void> {
   stopPlayback();
   const seq = playSeq;
   loading = true;
   try {
     const c = ensureContext();
-    if (c.state === 'suspended') await c.resume();
+    await resumeAudio(c);
     if (seq !== playSeq) return;
     const hits = await prepareHits(plan, 0);
     if (seq !== playSeq) return;
@@ -706,6 +735,10 @@ export function stopPlayback(): void {
 
 export function isPlaying(): boolean {
   return loading || state !== null;
+}
+
+export function awaitingGesture(): boolean {
+  return loading && ctx?.state === 'suspended';
 }
 
 export function currentBeat(): number | null {

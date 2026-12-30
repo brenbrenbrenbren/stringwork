@@ -1,4 +1,6 @@
 import type { AppPreferences, FootswitchMap, SoundConfig } from '../core/types';
+import { STARTER_REPERTOIRE } from '../core/repertoire';
+import { describeLick, updateTasteWeights } from '../core/taste';
 
 const STORAGE_KEY = 'stringwork.prefs.v1';
 
@@ -38,10 +40,32 @@ export function defaultPreferences(): AppPreferences {
     sound: { ...DEFAULT_SOUND },
     footswitch: { ...DEFAULT_FOOTSWITCH },
     tasteWeights: {},
+    tasteCount: 0,
+    freshVariations: false,
     swipes: [],
     progress: {},
     customLicks: [],
     routines: [],
+  };
+}
+
+function restoreTaste(data: Partial<AppPreferences>) {
+  const swipes = Array.isArray(data.swipes) ? data.swipes : [];
+  const weights = data.tasteWeights ?? {};
+  // Older ratings only tracked hand-written tags. Fill in missing dimensions
+  // once, leaving existing scores and an explicit reset (count 0) alone.
+  let inferred = {};
+  if (data.tasteCount === undefined && swipes.length && Object.keys(weights).length) {
+    const catalog = [...STARTER_REPERTOIRE, ...(Array.isArray(data.customLicks) ? data.customLicks : [])];
+    for (const swipe of swipes) {
+      const line = catalog.find(l => l.id === swipe.id);
+      if (line) inferred = updateTasteWeights(inferred, describeLick(line).features, swipe.verdict, swipe.listenedSec);
+    }
+  }
+  return {
+    swipes,
+    tasteWeights: { ...inferred, ...weights },
+    tasteCount: data.tasteCount ?? swipes.filter(s => s.verdict !== 'later').length,
   };
 }
 
@@ -57,8 +81,7 @@ export function loadPreferences(audition = false): AppPreferences {
       ...parsed,
       sound: restoreSound(parsed.sound, base.sound),
       footswitch: { ...base.footswitch, ...(parsed.footswitch ?? {}) },
-      tasteWeights: parsed.tasteWeights ?? {},
-      swipes: Array.isArray(parsed.swipes) ? parsed.swipes : [],
+      ...restoreTaste(parsed),
       progress: parsed.progress ?? {},
       customLicks: Array.isArray(parsed.customLicks) ? parsed.customLicks : [],
       routines: Array.isArray(parsed.routines) ? parsed.routines : [],
@@ -89,6 +112,7 @@ export function importPrivateBackup(jsonText: string): AppPreferences {
   return {
     ...base,
     ...data,
+    ...restoreTaste(data),
     sound: { ...restoreSound(data.sound, base.sound), studioEndpoint: '', studioToken: '' },
     footswitch: { ...base.footswitch, ...(data.footswitch ?? {}) },
   };

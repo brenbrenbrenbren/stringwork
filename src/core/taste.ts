@@ -1,117 +1,175 @@
-import { MASTERY_SHIFTS } from './theory';
+import { MASTERY_SHIFTS, pitch } from './theory';
 import type { KeyMastery, Lick, LickProgress, SwipeRecord, SwipeVerdict } from './types';
 
-const WEIGHT_DELTA: Record<SwipeVerdict, number> = {
-  like: 1.0,
-  favourite: 1.8,
-  later: 0,
-  pass: -0.85,
+const styleNames = {
+  mix: 'Mixed phrasing', sixths: 'Singing sixths', thirds: 'Melodic thirds', steel: 'Pedal steel',
+  melody: 'Vocal lines', open: 'Open strings', fiddle: 'Fiddle lines', arpeggio: 'Arpeggios',
+  scale: 'Scale runs', skip: 'String skips', approach: 'Approach notes', chromatic: 'Chromatic runs',
 };
 
-/**
- * Update long-term taste weights from likes, favourites, later saves, and passes.
- * Passes after < 2.5 seconds carry reduced penalty so quick flicks don't distort taste.
- */
-export function updateTasteWeights(
-  current: Record<string, number>,
-  features: string[],
-  verdict: SwipeVerdict,
-  listenedSec: number,
-): Record<string, number> {
-  const next = { ...current };
-  if (verdict === 'later') return next;
-  let step = WEIGHT_DELTA[verdict];
-  if (verdict === 'pass' && listenedSec < 2.5) {
-    step *= 0.4;
-  } else if ((verdict === 'like' || verdict === 'favourite') && listenedSec > 10) {
-    step *= 1.15;
+const names: Record<string, string> = {
+  'style:country': 'Flatpicked country',
+  'skill:double-stops': 'Double stops', 'skill:slide': 'Slides', 'skill:hammer': 'Hammer-ons',
+  'skill:pull': 'Pull-offs', 'skill:skip': 'String skips', 'skill:position-shift': 'Position shifts',
+  'skill:voice-leading': 'Voice leading', 'skill:open': 'Ringing strings', 'skill:thirds': 'Thirds',
+  'skill:sixths': 'Sixths', 'skill:run': 'Picked runs', 'skill:arpeggio': 'Arpeggios',
+  'skill:chromatic': 'Chromatic moves', 'skill:approach': 'Approach notes',
+  'feel:serene': 'Lyrical', 'feel:waltz': 'Waltz pulse', 'feel:lively': 'Lively',
+  'feel:speed': 'Driving', 'feel:flow': 'Flowing', 'feel:space': 'Spacious',
+  'tempo:slow': 'Up to 75 bpm', 'tempo:mid': '76–95 bpm', 'tempo:fast': '96+ bpm',
+  'level:easy': 'Gentle', 'level:medium': 'Moderate', 'level:hard': 'Demanding',
+  'texture:single': 'Single-note lines', 'texture:mixed': 'Occasional harmony', 'texture:pairs': 'Frequent harmony',
+  'length:short': 'Short phrases', 'length:long': 'Longer lines', 'length:solo': 'Full solos',
+  'density:sparse': 'Space between notes', 'density:medium': 'Steady motion', 'density:flowing': 'Busy lines',
+};
+for (const [key, label] of Object.entries(styleNames)) names['style:' + key] = label;
+
+export function traitName(key: string): string {
+  return names[key] ?? key.split(':').at(-1)!.replaceAll('-', ' ');
+}
+
+/** Read the score at its written tempo. A slow listening pass or a change of
+ * home key shouldn't turn a demanding line into a different recommendation. */
+export function describeLick(line: Lick) {
+  const notes = line.bars.flatMap(b => b.notes);
+  const style = line.features.find(f => f.startsWith('style:')) ?? 'style:' + line.wish.style;
+  const tempo = line.tempo <= 75 ? 'tempo:slow' : line.tempo < 96 ? 'tempo:mid' : 'tempo:fast';
+  const techniques = new Set<string>();
+  const attacks = new Map<number, number[]>();
+  let jumps = 0;
+  let previous: number | undefined;
+  for (const n of notes) {
+    if (n.how) techniques.add('skill:' + n.how);
+    if (n.ring) techniques.add('skill:open');
+    const simultaneous = attacks.get(n.at) ?? [];
+    for (const spot of n.spots) simultaneous.push(pitch(spot));
+    attacks.set(n.at, simultaneous);
+    const high = n.spots.at(-1);
+    if (high && high.f > 0) {
+      if (previous !== undefined && Math.abs(high.f - previous) >= 4) jumps++;
+      previous = high.f;
+    }
   }
-  for (const f of features) {
-    const prev = next[f] ?? 0;
-    // Bounded smooth update so style evolves cleanly over months without runaway saturation
-    next[f] = Math.max(-5, Math.min(6, Number((prev * 0.96 + step).toFixed(3))));
+  let pairs = 0;
+  for (const chord of attacks.values()) {
+    if (chord.length < 2) continue;
+    pairs++;
+    const interval = Math.max(...chord) - Math.min(...chord);
+    if ([3, 4].includes(interval)) techniques.add('skill:thirds');
+    if ([8, 9].includes(interval)) techniques.add('skill:sixths');
+  }
+  if (pairs) techniques.add('skill:double-stops');
+  if (jumps >= 2) techniques.add('skill:position-shift');
+  const size = Math.max(1, attacks.size);
+  const rate = size * line.tempo / (60 * Math.max(1, line.bars.length * line.beats));
+  // Include the quickest two beats so a few fast changes in a sparse phrase
+  // don't disappear into the average. Chord tones count as one attack.
+  const beats = [...attacks.keys()].sort((a,b) => a - b);
+  let peak = 0;
+  for (let first = 0, end = 0; first < beats.length; first++) {
+    while (end < beats.length && beats[end] < beats[first] + 2) end++;
+    peak = Math.max(peak, (end - first) * line.tempo / 120);
+  }
+  const texture = pairs / size < .12 ? 'texture:single' : pairs / size < .3 ? 'texture:mixed' : 'texture:pairs';
+  const load = .45 * rate + .55 * peak + 1.8 * pairs / size + 2 * jumps / size + (techniques.has('skill:slide') ? .16 : 0);
+  const level = load < 2.25 ? 'level:easy' : load < 3.35 ? 'level:medium' : 'level:hard';
+  const feel = line.beats === 3 ? 'feel:waltz' : line.features.find(f => f.startsWith('feel:'))
+    ?? (rate < 2 ? 'feel:space' : 'feel:flow');
+  const tags = line.features.filter(f => !f.startsWith('voice:') &&
+    !['skill:slide','skill:hammer','skill:pull','skill:double-stops'].includes(f));
+  const features = [...new Set([style, feel, tempo, level, texture, ...techniques, ...tags])];
+  return { style, feel, tempo, level, techniques: [...techniques], features };
+}
+
+const WEIGHT_DELTA: Record<SwipeVerdict, number> = { like: 1, favourite: 2, later: 0, pass: -.85 };
+
+export function updateTasteWeights(
+  current: Record<string, number>, features: string[], verdict: SwipeVerdict, listenedSec: number,
+): Record<string, number> {
+  if (verdict === 'later') return { ...current };
+  let step = WEIGHT_DELTA[verdict];
+  if (verdict === 'pass' && listenedSec < 2.5) step *= .4;
+  if (verdict !== 'pass' && listenedSec > 10) step *= 1.15;
+  const next = { ...current };
+  for (const f of new Set(features)) {
+    next[f] = Math.max(-5, Math.min(6, Number(((current[f] ?? 0) * .96 + step).toFixed(3))));
   }
   return next;
 }
 
-export function scoreLickAppeal(lick: Lick, weights: Record<string, number>): { score: number; topTrait: string | null } {
-  let score = 0;
-  let bestFeature: string | null = null;
-  let bestVal = 0.35;
-  for (const f of lick.features) {
-    const w = weights[f] ?? 0;
-    score += w;
-    if (w > bestVal) {
-      bestVal = w;
-      bestFeature = f;
-    }
-  }
-  return { score, topTrait: bestFeature };
-}
-
-const TRAIT_LABELS: Record<string, string> = {
-  'skill:run': 'picked runs',
-  'skill:sixths': 'singing sixths',
-  'skill:thirds': 'melodic thirds',
-  'skill:fiddle': 'fiddle-on-guitar phrasing',
-  'skill:steel': 'oblique steel moves',
-  'skill:open': 'ringing open strings',
-  'skill:voice-leading': 'smooth voice leading',
-  'skill:arpeggio': 'musical arpeggios',
-  'skill:skip': 'string skips',
-  'skill:chromatic': 'clean chromatic runs',
-  'density:sparse': 'unhurried space',
-  'feel:serene': 'calm, lyrical feel',
-  'feel:waltz': '3/4 waltz pulse',
-  'length:solo': 'full musical solos',
+const importance: Record<string, number> = {
+  style: 1.3, feel: 1, skill: 1.15, texture: .8, tempo: .75, level: .7, density: .35, length: .25,
 };
 
-export function rankDiscoverFeed(
-  catalog: Lick[],
-  weights: Record<string, number>,
-  swipes: SwipeRecord[],
-  filter: 'for-you' | 'runs' | 'fiddle' | 'solos' | 'later' | 'speed',
-): { lick: Lick; reason: string }[] {
-  const latestById = new Map<string, SwipeRecord>();
-  for (const s of swipes) latestById.set(s.id, s);
+export function scoreLickAppeal(lick: Lick, weights: Record<string, number>) {
+  const { features } = describeLick(lick);
+  const skills = features.filter(f => f.startsWith('skill:')).length;
+  let score = 0;
+  let topTrait: string | null = null;
+  let best = .28;
+  for (const feature of features) {
+    const group = feature.split(':')[0];
+    const value = (weights[feature] ?? 0) * (importance[group] ?? 0);
+    // A line with many technique tags shouldn't win simply by having more tags.
+    score += group === 'skill' ? value / Math.sqrt(skills) : value;
+    if (value > best) { best = value; topTrait = feature; }
+  }
+  return { score, topTrait };
+}
 
-  const filtered = catalog.filter((l) => {
+export function tasteSummary(weights: Record<string, number>) {
+  const groups = [
+    ['style', 'Style'], ['feel', 'Feel'], ['tempo', 'Tempo'], ['level', 'Difficulty'], ['skill', 'Technique'],
+  ];
+  return groups.map(([prefix, label]) => {
+    const rows = Object.entries(weights)
+      .filter(([key]) => key.startsWith(prefix + ':') && names[key])
+      .sort((a, b) => b[1] - a[1]);
+    const limit = prefix === 'skill' ? 5 : 2;
+    const labels = (items: typeof rows) => items.slice(0, limit).map(([key]) => traitName(key));
+    const less = rows.filter(([, v]) => v < -.1).sort((a,b) => a[1] - b[1]);
+    return { label, more: labels(rows.filter(([, v]) => v > .1)), less: labels(less) };
+  });
+}
+
+export function rankDiscoverFeed(
+  catalog: Lick[], weights: Record<string, number>, swipes: SwipeRecord[],
+  filter: 'for-you' | 'runs' | 'fiddle' | 'solos' | 'later' | 'speed',
+  ratings = swipes.filter(s => s.verdict !== 'later').length,
+): { lick: Lick; reason: string }[] {
+  const latestById = new Map(swipes.map(s => [s.id, s]));
+  const filtered = catalog.filter(l => {
     const prev = latestById.get(l.id);
     if (filter === 'later') return prev?.verdict === 'later';
     if (prev) return false;
-    if (filter === 'runs') return l.features.includes('skill:run') || ['fiddle', 'skip', 'chromatic', 'arpeggio', 'approach', 'scale'].includes(l.wish.style);
+    if (filter === 'runs') return l.features.includes('skill:run') || ['fiddle','skip','chromatic','arpeggio','approach','scale'].includes(l.wish.style);
     if (filter === 'fiddle') return l.features.includes('skill:fiddle') || l.defaultVoice === 'violin';
     if (filter === 'solos') return l.length === 'solo' || l.length === 'long';
     if (filter === 'speed') return l.features.includes('skill:chromatic') || l.features.includes('feel:speed');
     return true;
   });
-
-  const scored = filtered.map((lick) => {
-    const { score, topTrait } = scoreLickAppeal(lick, weights);
-    return { lick, score, topTrait };
-  });
-
+  const scored = filtered.map(lick => ({ lick, ...scoreLickAppeal(lick, weights) }));
   scored.sort((a, b) => b.score - a.score);
-
-  // Keep a contrasting choice near the front, even when one skill dominates.
-  if (scored.length > 3 && scored[0].score > 0) {
-    const contrast = scored.findIndex((x, i) => i > 2 && x.lick.wish.style !== scored[0].lick.wish.style && x.score >= 0);
-    if (contrast > 2) scored.splice(2, 0, ...scored.splice(contrast, 1));
-  }
-  const result: { lick: Lick; reason: string }[] = [];
-  const hasTaste = Object.keys(weights).length > 0;
-  scored.forEach((item, i) => {
-    let reason = '';
-    if (filter === 'later') reason = 'Saved for a second listen';
-    else if (hasTaste && item.topTrait && item.score > 0.5) {
-      reason = `Matches your pull toward ${TRAIT_LABELS[item.topTrait] ?? item.topTrait.replace(/^[^:]+:/, '')}`;
-    } else if (hasTaste && i === Math.min(2, scored.length - 1) && item.score <= 0.4) {
-      reason = 'A change of feel';
+  // Choose the actual next card, not a slot deeper in a list re-ranked after
+  // every vote. Determinism keeps the sound, score and Undo on the same piece.
+  let contrast: typeof scored[number] | undefined;
+  if (filter === 'for-you' && ratings % 5 === 4 && scored.length > 1) {
+    const top = describeLick(scored[0].lick);
+    const index = scored.findIndex(({ lick, score }, i) => {
+      if (!i || score < -3) return false;
+      const other = describeLick(lick);
+      return other.style !== top.style && (other.feel !== top.feel || other.tempo !== top.tempo);
+    });
+    if (index > 0) {
+      contrast = scored.splice(index, 1)[0];
+      scored.unshift(contrast);
     }
-    result.push({ lick: item.lick, reason });
-  });
-
-  return result;
+  }
+  return scored.map(item => ({
+    lick: item.lick,
+    reason: filter === 'later' ? 'Saved for later' : item === contrast ? 'A change of feel'
+      : item.topTrait && item.score > .5 ? 'More like your picks · ' + traitName(item.topTrait) : '',
+  }));
 }
 
 export function createProgress(lickId: string, shelf: LickProgress['shelf'] = 'repertoire'): LickProgress {
@@ -183,12 +241,4 @@ export function recordPracticeRep(
 export function isFullyMastered(progress: LickProgress | undefined): boolean {
   if (!progress) return false;
   return progress.keys.slice(0, 3).every((k) => k.cleanAtTarget);
-}
-
-export function summarizeTaste(weights: Record<string, number>): string[] {
-  return Object.entries(weights)
-    .filter(([, v]) => v >= 0.6)
-    .sort((a, b) => b[1] - a[1])
-    .slice(0, 4)
-    .map(([k]) => TRAIT_LABELS[k] ?? k.replace(/^[^:]+:/, ''));
 }

@@ -6,7 +6,12 @@ An iPad-first guitar practice app. Pieces store timed notes and fingerings. Chan
 
 [Play Late Turn with Connected nylon](https://brenbrenbrenbren.github.io/stringwork/#connected). Tap **Play** for the four-bar line at 104 bpm, without backing. Listen for the slide into bar two. To learn it slowly, tap **Start slow** before you play.
 
-[Open Stringwork](https://brenbrenbrenbren.github.io/stringwork/). Discover opens with *Late Turn*, a four-bar picked run. Press Play, then swipe the tab right to keep a line or left to pass. If the line was playing, the next one plays automatically. Unsure puts it in Later. Favourite pins it at the top of Repertoire. Undo reverses the last rating. Open Practice to slow a line down without rating it.
+[Open Discover](https://brenbrenbrenbren.github.io/stringwork/). One lick fills the screen. If the first one is silent, tap the card once. The next lick starts automatically after each swipe. The tab follows the music. Tap a page arrow to stop and study a longer line.
+
+- Swipe **right** to add a lick to Repertoire, **left** to skip it or **up** to love it. Love pins it in Repertoire and counts twice as much as Like.
+- The buttons along the bottom do the same things. **Undo** brings the last lick back and reverses its effect on your taste and saved lines. **Later** sets a lick aside without rating it.
+- **Taste** shows what your swipes suggest about style, feel, tempo, difficulty and technique. Quick skips count less. For You looks for a change of feel every fifth pick. Turn on **Fresh variations** to continue with new lines after the original set.
+- **Taste → Reset taste** clears the preferences on this device. It keeps Repertoire, Later, practice progress and the list of lines you’ve already heard.
 
 - **Sound** — Connected nylon is the default. It softens pull-offs and hammer-ons and slides between frets on the same string. Tap the instrument name to switch to Picked nylon, Clean electric or Fingerstyle. The switch keeps the notes and tempo. Discover plays just the line until you turn on Chords. The web player loads individual recorded notes as needed.
 - **Mac** — Open `dist/Stringwork.html` after building for a single-file copy with instruments and fonts. The `#listen` address still opens the fingerstyle example.
@@ -43,7 +48,7 @@ Use **Write → Bring a line** or **Practice → Switch → Bring a line**. Set 
 
 Use Node 20.1+ and npm. Run `npm ci`, then `npm run dev` for development or `npm run build` for the web and single-file copies. Rebuild after edits before using the iPad launcher. All four guitar voices are included.
 
-- `npm test` checks pitch, fret reach, writer, progression, timing and imports. `npm run test:e2e` builds, uses installed Chrome and checks the launcher on loopback. For WebKit, run `node node_modules/playwright-core/cli.js install webkit` then `WEBKIT=1 node test/practice-e2e.mjs`.
+- `npm test` checks pitch, fret reach, writer, progression, timing, imports and taste ranking. `npm run test:e2e` builds, uses installed Chrome and checks the launcher on loopback. For WebKit, run `node node_modules/playwright-core/cli.js install webkit` then `WEBKIT=1 node test/discover-e2e.mjs` or `WEBKIT=1 node test/practice-e2e.mjs`.
 - `src/core/` owns musical data, the writer, practice scheduling, imports and taste. `src/audio/` handles playback, local transcription and recording. `src/ui/` owns tab, import forms and local preferences. `src/main.ts` connects the three views.
 - See [Sound sources and optional Mac setup](docs/SOUND_RESEARCH.md) for sample provenance, limitations, reproducible conversion and plugin tests. The browser instruments work without a plugin host.
 

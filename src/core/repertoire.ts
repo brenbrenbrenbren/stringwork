@@ -67,7 +67,7 @@ export const PICKED_RUN = makeLick({
   teaches: 'Let the high A hang. Catch its last sixteenth with a pull-off, then take the same turn down to the fourth string.',
   chords: 'A | D | Bm7 E7 | A', style: 'fiddle', busy: 2, where: 'middle',
   skills: ['Crosspicking', 'Pull-offs', 'Voice leading'],
-  features: ['skill:run', 'skill:fiddle', 'skill:voice-leading', 'skill:skip', 'density:medium', 'length:short'],
+  features: ['style:country', 'skill:run', 'skill:fiddle', 'skill:voice-leading', 'skill:skip', 'density:medium', 'length:short'],
   notes: [
     lead(0, .75, 3,6,.766, 0), lead(.75,.25, 4,5,.586,10), lead(1,.5, 4,7,.735, 5),
     lead(1.5,.5, 4,5,.650, 7,'pull'), lead(2,.75, 5,5,.788,19,undefined,-15), lead(2.75,.25, 5,4,.663,21,'pull'),
