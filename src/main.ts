@@ -6,6 +6,8 @@ import '@fontsource/jetbrains-mono/600.css';
 import '@fontsource/newsreader/400.css';
 import '@fontsource/newsreader/500.css';
 import './styles.css';
+import { likedLines, dailySession } from './core/session';
+import { shareChoices, mergeChoices } from './core/transfer';
 import { playerFor } from './core/players';
 import { playerDirectory, styleStory } from './ui/players';
 import { PATTERNS, patternId, patternInfo } from './core/patterns';
@@ -127,6 +129,7 @@ let ramp = false;
 let autoNext = false;
 // Freeze today's order for the run. Each grade changes the live shelf.
 let reviewQueue: Lick[] | undefined;
+let sessionMix: PlayMode | undefined;
 let passNumber = 1;
 let practiceMode: PlayMode = example ? 'lead' : 'both';
 // Temporary listening choice for one piece. The original mix, tab, edits and
@@ -176,6 +179,8 @@ function reviews() {
 }
 
 function leaveSet() {
+  if (sessionMix) practiceMode=sessionMix;
+  sessionMix=undefined;
   autoNext = false;
   reviewQueue = undefined;
 }
@@ -192,6 +197,11 @@ function showDiscovery(filter: DiscoverFilter) {
 }
 
 function finishReviews() {
+  if (sessionMix) {
+    showDiscovery('repertoire');
+    toast('Daily session complete.');
+    return;
+  }
   showDiscovery('repertoire');
   const remaining = reviews().due.length;
   toast(remaining ? `Run finished · ${remaining} still due` : 'All caught up for today.');
@@ -309,6 +319,7 @@ function makePlan() {
     tempo: ctx.tempo,
     mode: ctx.mode,
     voice: ctx.voice,
+    backingLevel: sessionMix && view==='practice' ? prefs.sound.backingLevel * .6 : undefined,
   };
 }
 
@@ -417,6 +428,13 @@ function practiceOptions(initial: engine.PlayPlan): engine.PlaybackOptions {
       refreshTempo();
     },
     onEnd(error) {
+      if (daily && !error && sessionMix) {
+        autoNext=false;
+        resetRun();
+        renderMain();
+        toast('Session complete.');
+        return;
+      }
       if (daily && !error) return finishReviews();
       autoNext = false;
       resetRun();
@@ -783,6 +801,10 @@ function openInPractice(lick: Lick, opts: { ear?: boolean; tonic?: number; revie
   // A draft or import can request its own opening key for this piece only.
   retunePractice(opts.tonic ?? prefs.homeTonic);
   practiceVoice = selectedVoice();
+  if (sessionMix && practiceVoice==='violin' && reviewQueue?.some(l=>!fitsViolin(l))) {
+    practiceVoice='connected';
+    toast('Using nylon for notes below violin range.');
+  }
   if (lick.custom && !prefs.customLicks.some(l => l.id === lick.id)) {
     prefs.customLicks.unshift(structuredClone(lick));
     persist();
@@ -880,7 +902,7 @@ function renderDiscover(stage: HTMLElement): void {
       ${tabs.slice(2).map(([id,label])=>`<option value="${id}" ${id===discoverFilter?'selected':''}>${id==='later'?'Later':label}</option>`).join('')}
     </select></div>`;
   if (discoverFilter === 'repertoire') {
-    stage.innerHTML = `<div class="filter-strip">${filters}<div id="all-takes">${takeButton()}</div></div>` + shelfView(shelf);
+    stage.innerHTML = `<div class="filter-strip">${filters}<div id="all-takes">${takeButton()}</div></div>` + shelfView(shelf,likedLines(prefs,allCatalog()));
     return;
   }
 
@@ -1014,6 +1036,7 @@ function openTaste(confirmReset = false): void {
       <h2>My style</h2>
       <button data-act="close-modal">Done</button>
     </div>
+    <button class="ghost" data-act="sync-choices">Sync picks between devices →</button>
     ${styleStory(prefs,[...prefs.customLicks,...STARTER_REPERTOIRE,...PATTERNS])}
     <p class="taste-note">${count ? count + (count === 1 ? ' rating' : ' ratings') + ' on this device' : 'No ratings yet'} · Love counts twice. Quick skips count less. Later keeps a line unrated.</p>
     ${count ? `<table class="taste-table">
@@ -1277,9 +1300,10 @@ function renderPractice(stage: HTMLElement): void {
 
   stage.innerHTML = `
     ${routineHtml}
-    ${saved ? `<div class="review-nav">
+    ${saved || sessionMix ? `<div class="review-nav">
       <button class="ghost" data-act="repertoire">${icon('prev')} Repertoire</button>
-      ${reviewQueue ? `<span aria-live="polite">Due today · ${position} of ${list.length}</span>` : ''}
+      ${reviewQueue ? `<span aria-live="polite">${sessionMix?'Daily session':'Due today'} · ${position} of ${list.length}</span>` : ''}
+      ${sessionMix && lastReview && !saved?'<button data-act="save-blend">+ Save</button>':''}
     </div>` : ''}
     ${patternInfo(practiceOriginId) && !coach ? patternPanel(practiceLick,saved,earFirst) : ''}
     <div class="practice-header">
@@ -1664,7 +1688,7 @@ function openRepertoireModal(): void {
       <span><strong>Bring a line</strong><small>My tab, notes, MIDI or solo recording</small></span><span>＋</span>
     </button>
     <button class="voice-option set-option" data-act="play-set" aria-pressed="${autoNext}" ${!reviewQueue && list.length < 2 ? 'disabled' : ''}>
-      <span><strong>${autoNext ? 'Stop hands-free set' : 'Play hands-free from here'}</strong><small>Three repetitions each · ${reviewQueue ? 'Due today' : list.length + ' pieces · one trip through the list'}</small></span>
+      <span><strong>${autoNext ? 'Stop hands-free set' : 'Play hands-free from here'}</strong><small>Three repetitions each · ${reviewQueue ? sessionMix?'Daily session':'Due today' : list.length + ' pieces · one trip through the list'}</small></span>
       <span>${autoNext ? 'Stop' : 'Play'}</span>
     </button>
     <div style="display:flex;flex-direction:column;gap:8px">
@@ -1952,6 +1976,35 @@ document.addEventListener('click', async (e) => {
     case 'repertoire':
       showDiscovery('repertoire');
       break;
+    case 'session': {
+      const likes=likedLines(prefs,allCatalog());
+      const day=new Date();
+      const seed=target.dataset.lick ? likes.find(l=>l.id===target.dataset.lick) : likes[day.getDate()%likes.length];
+      if (!seed) break;
+      const queue=dailySession(seed,likes,day);
+      leaveSet();
+      sessionMix=practiceMode;
+      activeRoutine=null;
+      melody=undefined;
+      ramp=false;
+      practiceMode='both';
+      autoNext=true;
+      openInPractice(seed,{reviews:queue});
+      await togglePlay();
+      break;
+    }
+    case 'save-blend': {
+      if (!sessionMix || practiceOriginId!==reviewQueue?.at(-1)?.id) break;
+      const copy=structuredClone(practiceSource);
+      copy.custom=true;
+      copy.title=reviewQueue![0].title+' · '+new Date().toLocaleDateString(undefined,{month:'short',day:'numeric'});
+      if (!prefs.customLicks.some(l=>l.id===copy.id)) prefs.customLicks.unshift(copy);
+      prefs.progress[copy.id]={...(prefs.progress[copy.id]??createProgress(copy.id)),shelf:'repertoire'};
+      persist();
+      renderMain();
+      toast('Saved to Repertoire.');
+      break;
+    }
     case 'play-review':
     case 'play-due': {
       const queue = reviews().due.map(r => r.lick);
@@ -2286,6 +2339,52 @@ document.addEventListener('click', async (e) => {
     case 'practice-draft':
       openInPractice(draftSource, { tonic: draftLick.key.tonic });
       break;
+    case 'sync-choices': {
+      const modal=$<HTMLDialogElement>('#modal');
+      modal.innerHTML=`<div class="sheet-head"><h2>Sync picks</h2><button data-act="close-modal">Done</button></div>
+        <p>Send your Discover choices by AirDrop or save them to a private folder in Files. On your other device, open Sync picks and tap Merge file.</p>
+        <div class="deck-group"><button class="primary" data-act="send-picks">Share picks</button>
+        <button data-act="load-picks">Merge file</button></div>
+        <p class="taste-note">Manual transfer · ${prefs.swipes.length} choices. Newer ratings win. Saved licks stay saved. The file includes swipe history and saved Discover variations, without recordings, settings or practice history.</p>
+        <p class="taste-note">Use only your own devices. The file is readable by anyone you share it with.</p>`;
+      if (!modal.open) modal.showModal();
+      break;
+    }
+    case 'send-picks': {
+      const file=new File([shareChoices(prefs)],'Stringwork-picks.json',{type:'application/json'});
+      if (navigator.canShare?.({files:[file]})) {
+        try { await navigator.share({files:[file]}); break; }
+        catch (err) { if ((err as Error).name==='AbortError') break; }
+      }
+      const a=document.createElement('a');
+      a.href=URL.createObjectURL(file);
+      a.download=file.name;
+      a.click();
+      setTimeout(()=>URL.revokeObjectURL(a.href),30000);
+      break;
+    }
+    case 'load-picks': {
+      const input=document.createElement('input');
+      input.type='file';
+      input.accept='.json,application/json';
+      input.onchange=async()=>{
+        const file=input.files?.[0];
+        if (!file) return;
+        const modal=$<HTMLDialogElement>('#modal');
+        try {
+          const text=await file.text();
+          const {next,added}=mergeChoices(prefs,text);
+          if (!savePreferences(next)) {modal.querySelector('p')!.textContent='Not enough storage. Nothing changed.';return;}
+          prefs=next;
+          undoSwipe=undefined;
+          modal.close();
+          showDiscovery('repertoire');
+          toast(added?'Merged '+added+' Discover choices.':'Already up to date.');
+        } catch {modal.querySelector('p')!.textContent='Choose a Stringwork picks file. Nothing changed.';}
+      };
+      input.click();
+      break;
+    }
     case 'export-backup': {
       const blob = new Blob([exportPrivateBackup(prefs)], { type: 'application/json' });
       const url = URL.createObjectURL(blob);

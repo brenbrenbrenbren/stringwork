@@ -1695,3 +1695,30 @@ kbd {
       linear-gradient(135deg,currentColor 50%,transparent 50%) right 2px center/5px 5px no-repeat;
   }
 }
+
+/* Daily session */
+.session-start { display:flex; gap:20px; align-items:center; padding:14px 0 22px; }
+.session-start > div { flex:1; }
+.session-start small { font:500 12px var(--font-mono); color:var(--amber); }
+.session-start h2 { margin:7px 0 2px; font:500 clamp(30px,4vw,44px)/1.06 var(--font-serif); letter-spacing:-.035em; }
+.session-start p { color:var(--ink-soft); margin:0; font-size:14px; }
+.session-start button { flex:none; min-height:46px; }
+.session-start [data-act=sync-choices], .shelf-item .from-like {
+  padding-inline:4px; border:0; background:none; font-size:14px; min-height:44px; color:var(--ink-soft);
+}
+.shelf-info > div { flex:1; }
+.shelf-item .from-like { color:var(--amber); flex:none; }
+.score .review-nav:has([data-act=save-blend]) { flex-wrap:wrap; gap:4px; }
+.score [data-act=save-blend] { color:var(--amber); }
+@media(max-width:580px) {
+  .session-start { display:grid; grid-template-columns:1fr auto; gap:6px 10px; padding:6px 0 12px; }
+  .session-start > div { display:contents; }
+  .session-start small { grid-area:1/1; }
+  .session-start h2 { grid-area:2/1; margin:0; font-size:27px; }
+  .session-start p { grid-area:3/1; font-size:12px; }
+  .session-start .primary { grid-area:1/2/3/3; padding-inline:12px; }
+  .session-start [data-act=sync-choices] { grid-area:3/2; }
+  .score .review-nav:has([data-act=save-blend]) { font-size:12px; }
+  .score .review-nav:has([data-act=save-blend]) button { font-size:13px; padding:0; }
+}
+.score:has([data-act=save-blend]) .practice-sub { display:block; }

@@ -11,6 +11,7 @@ export interface PlayPlan {
   tempo: number; // effective BPM after slow-down
   mode: PlayMode;
   voice: VoiceId;
+  backingLevel?: number;
   countIn?: boolean;
 }
 
@@ -403,10 +404,10 @@ function playGuitar(stroke: Stroke, when: number, voice: SampledGuitar | 'connec
 
 /** Chord bed underneath the lead. */
 function buildBackingHits(plan: PlayPlan): ScheduledHit[] {
-  if (plan.mode === 'lead' || config.backingLevel <= 0.02) return [];
+  const level = plan.backingLevel ?? config.backingLevel;
+  if (plan.mode === 'lead' || level <= 0.02) return [];
   const guitarVoice = plan.voice === 'violin' || plan.voice === 'studio' || plan.voice === 'connected' ? 'picked' : plan.voice;
   const hits: ScheduledHit[] = [];
-  const level = config.backingLevel;
 
   for (const s of plan.spans) {
     if (s.at >= plan.loop[1] - 1e-6 || s.at + s.d <= plan.loop[0] + 1e-6) continue;
@@ -509,7 +510,7 @@ async function tryStudioRender(plan: PlayPlan, requireSaved = false): Promise<Au
     tempo: plan.tempo,
     beats: plan.beats,
     loop: plan.loop,
-    backingLevel: config.backingLevel,
+    backingLevel: plan.backingLevel ?? config.backingLevel,
     notes: plan.notes,
     spans: plan.spans,
   };

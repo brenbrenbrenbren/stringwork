@@ -99,3 +99,9 @@ Personal history and editable lines stay in browser storage. The browser stores 
 On request, research a guitarist or fiddler and choose a public performance or lesson with a stable direct link. Write a concise listening cue that describes an audible choice, then compose a new two-bar answer over common changes. Do not download audio or copy a recorded passage. For an exact transcription, use notes or a recording supplied by the player privately.
 
 Prepend a batch to `editions` in `src/core/editions.ts`. Verify each performance, lesson and score link and flag paid access. Use a fresh ID for each new study. The feed, notebooks, taste tags, practice catalog and offline build all use the same entries. Attacks contain the absolute beat, string (0 is low E), fret and optionally a second string and fret. Chords default to A D | E A, with two changes per bar. Run `npm test` and `npm run test:e2e`. The static app only opens clips on demand. It never sends taste data to an agent.
+
+### Daily session and private transfer
+
+In Saved, tap Session beside a Discover like to start there, or Start for today's rotation. Up to three likes play three times each with a softer chord part. The final four bars borrow two playing gestures, favoring different players when available. With a single influence, the line supplies a contrasting answer. Tap + Save to keep it. Clean and Miss still log practice.
+
+Swipes live in each browser. In Saved or My style, choose Sync picks → Share picks. AirDrop the readable JSON file to your own device or save it in private Files storage. On the other device use Saved → Sync picks → Merge file. Repeat in reverse for two-way updates. The newest choice per lick wins, existing saves remain, and importing twice won't count votes twice. Only Discover choices and any saved Discover variation scores travel. Recordings, practice history, settings and personal drafts stay local.
