@@ -24,6 +24,48 @@ class Instrument:
 
 
 class BridgeTest(unittest.TestCase):
+    def test_ample_switches_follow_the_tab_and_only_slurs_overlap(self):
+        notes = [
+            dict(at=0, d=.5, spots=[dict(s=3, f=6)]),
+            dict(at=.5, d=.5, spots=[dict(s=3, f=7)], how="hammer"),
+            dict(at=1, d=.5, spots=[dict(s=3, f=4)], how="pull"),
+            dict(at=1.5, d=.5, spots=[dict(s=3, f=6)], how="slide"),
+            dict(at=2, d=.5, spots=[dict(s=3, f=6)]),
+            dict(at=2.5, d=.5, spots=[dict(s=4, f=7)], how="hammer"),
+            dict(at=3.5, d=.5, spots=[dict(s=4, f=5)], how="pull"),
+        ]
+        plan = {**PLAN, "notes": notes, "loop": [0, 4]}
+        events, _ = studio.ample_events(plan)
+        ons = [(m[1], t) for m, t in events if m[0] == 144]
+        self.assertEqual([p for p, t in ons if p < 31], [24, 29, 29, 28, 24, 24, 24])
+        self.assertEqual([p for p, t in ons if 31 <= p <= 36], [34] * 5 + [35, 35])
+        self.assertEqual([p for p, t in ons if p >= 40], [61, 62, 59, 61, 61, 66, 64])
+        attacks = [t for p, t in ons if p >= 40]
+        releases = [t for m, t in events if m[0] == 128 and m[1] >= 40]
+        self.assertTrue(all(releases[i] > attacks[i+1] for i in range(3)))
+        self.assertLess(releases[3], attacks[4])
+        self.assertEqual([t for _, t in events], sorted(t for _, t in events))
+        # The lead-in is private to the renderer. No pickup before the loop.
+        events, _ = studio.ample_events({**plan, "loop": [1.5, 2]})
+        audible = [(m[1], t) for m, t in events if m[0] == 144 and m[1] >= 40]
+        self.assertEqual([p for p, _ in audible], [59, 61])
+        self.assertLess(audible[0][1], studio.AMPLE_LEAD_IN)
+        self.assertGreaterEqual(audible[1][1], studio.AMPLE_LEAD_IN)
+
+    def test_private_ample_audition_ignores_saved_patches_and_rejects_silence(self):
+        with tempfile.TemporaryDirectory() as path, patch.object(studio, 'STATE_DIR', Path(path)), \
+                patch.object(studio, 'CACHE_DIR', Path(path)), \
+                patch('pedalboard.load_plugin', return_value=Instrument()) as load:
+            state = Path(path) / "violin.state"
+            state.write_bytes(b"keep")
+            engine = studio.StudioEngine(ample_plugin="AGML.vst3")
+            self.assertEqual(engine.available_voices(), ["guitar"])
+            load.assert_called_once_with("AGML.vst3")
+            with self.assertRaisesRegex(ValueError, "silence"):
+                engine.render_plan(PLAN)
+            self.assertEqual(state.read_bytes(), b"keep")
+            self.assertEqual(list(Path(path).iterdir()), [state])
+
     def test_short_double_stop_keeps_both_notes_on_each_voice(self):
         for events, _ in [studio.build_guitar_midi_events(PLAN, True, False),
                           studio.build_violin_midi_events(PLAN)]:

@@ -152,6 +152,89 @@ def build_guitar_midi_events(plan: dict, include_lead: bool, include_chords: boo
     return [(bytes(b), t) for t, _, b in msgs], loop_dur + 1.2
 
 
+# AGML 4 calls the open low E (MIDI 40) E1, so its C0/E0/F0 are 24/28/29.
+# The local audition renders a short pre-roll, then trims it at the beat.
+AMPLE_LEAD_IN = .18
+
+
+def find_ample_plugin(explicit: str = "") -> str:
+    if explicit:
+        return find_plugin(explicit)
+    for folder in (Path("/Library/Audio/Plug-Ins"), Path.home() / "Library/Audio/Plug-Ins"):
+        for kind, suffix in (("VST3", ".vst3"), ("Components", ".component")):
+            for p in sorted((folder / kind).glob("*" + suffix)):
+                name = p.stem.lower().replace(" ", "").replace("-", "")
+                if name.startswith(("agml", "ampleguitarmlite")) and "liteii" not in name and name != "agml2":
+                    return str(p)
+    raise SystemExit("Ample Guitar M Lite 4 was not found. Install its Mac VST3 and sample library first.")
+
+
+def ample_events(plan: dict) -> tuple[list[tuple[bytes, float]], float]:
+    """AGML 4 lead only. See Ample's Main Panel Manual §§2.2 and 2.12."""
+    beat = 60 / float(plan["tempo"])
+    lo, hi = plan["loop"]
+    duration = (hi - lo) * beat
+    voices = []
+    previous = {}
+    for n in sorted(plan["notes"], key=lambda n: n["at"]):
+        at = n["at"]
+        if at >= hi - 1e-6:
+            break
+        lag = n.get("offsetMs", 7 if at % 1 else 0) / 1000
+        for i, spot in enumerate(n["spots"]):
+            s, fret = spot["s"], spot["f"]
+            if not (0 <= s < len(OPEN_MIDI) and 0 <= fret <= 17):
+                raise ValueError("Check the string and fret before rendering.")
+            pitch = OPEN_MIDI[s] + fret
+            old = previous.get(s)
+            how = n.get("how")
+            switch = 24
+            if old and old["end"] >= at - 1e-6:
+                step = pitch - old["pitch"]
+                if (how == "hammer" and step > 0) or (how == "pull" and step < 0):
+                    switch = 29
+                elif how == "slide" and step:
+                    switch = 28
+
+            # On a slurred downbeat, the source note belongs in the trimmed
+            # lead-in. Never add an audible pickup or invent one after a rest.
+            onset = max(0, (at - lo) * beat + lag + i * .008)
+            if at >= lo - 1e-6 and old:
+                if old["onset"] is None:
+                    if switch != 24 and abs(at - lo) < 1e-6:
+                        old["onset"] = -.13
+                        old["switch"] = 24
+                        voices.append(old)
+                    else:
+                        switch = 24
+                if switch != 24:
+                    old["off"] = onset + min(.032, n["d"] * beat * .4)
+                else:
+                    old["off"] = min(old["off"], onset - .010)
+            off = onset + n["d"] * beat + n.get("releaseOffsetMs", 0) / 1000
+            vel = max(25, min(120, round(n.get("vel", .73) * 111)))
+            current = dict(pitch=pitch, string=s, switch=switch, velocity=vel, end=at + n["d"],
+                           onset=onset if at >= lo - 1e-6 else None, off=off)
+            if current["onset"] is not None:
+                voices.append(current)
+            previous[s] = current
+
+    events = []
+    def note(key, vel, start, end):
+        events.append((bytes((144, key, vel)), AMPLE_LEAD_IN + start))
+        events.append((bytes((128, key, 0)), AMPLE_LEAD_IN + end))
+
+    for v in voices:
+        t = v["onset"]
+        # G0..C1 force low E..high e respectively. Release the selector
+        # before the next string of a rolled double stop.
+        note(v["switch"], 96, t - .006, t + .001)
+        note(31 + v["string"], 90, t - .003, t + .002)
+        note(v["pitch"], v["velocity"], t, max(t + .008, v["off"]))
+    events.sort(key=lambda pair: (pair[1], pair[0][0]))
+    return events, duration + AMPLE_LEAD_IN + .35
+
+
 def bovo_events(plan: dict) -> tuple[list[tuple[bytes, float]], float]:
     """Live keyboard, Assisted. In Bovo, sending CC1 takes dynamics out of Auto."""
     start, end = plan["loop"]
@@ -334,7 +417,7 @@ def run_setup(voice: str, plugin_path: str) -> None:
 
 
 class StudioEngine:
-    def __init__(self, plugin_override: str = ""):
+    def __init__(self, plugin_override: str = "", *, ample_plugin: str = ""):
         from pedalboard import load_plugin
 
         self.plugins: dict[str, object] = {}
@@ -343,6 +426,14 @@ class StudioEngine:
         CACHE_DIR.mkdir(parents=True, exist_ok=True)
 
         profile = hashlib.sha256(b"stringwork-midi-v7")
+        if ample_plugin:
+            # Audition in this process only. Do not replace a saved patch,
+            # load other instruments, expose a web endpoint or reuse an old take.
+            self.plugins["guitar"] = load_plugin(ample_plugin)
+            self.locks["guitar"] = threading.Lock()
+            self.meta["guitar"] = {"ample": True}
+            self.profile = "ample-audition"
+            return
         for voice in ("guitar", "violin"):
             sf = STATE_DIR / f"{voice}.state"
             mf = STATE_DIR / f"{voice}.json"
@@ -384,7 +475,8 @@ class StudioEngine:
         key = json.dumps([self.profile, plan], sort_keys=True, allow_nan=False)
         cache_key = hashlib.sha256(key.encode()).hexdigest()[:24]
         cached_mp3 = CACHE_DIR / f"{cache_key}.mp3"
-        if cached_mp3.exists():
+        ample = self.meta.get("guitar", {}).get("ample", False)
+        if not ample and cached_mp3.exists():
             return cached_mp3.read_bytes(), "audio/mpeg"
 
         want_violin = req_voice == "violin"
@@ -392,7 +484,17 @@ class StudioEngine:
 
         tracks: list[np.ndarray] = []
 
-        if want_violin:
+        if ample:
+            if mode != "lead":
+                raise ValueError("Ample auditions play the lead without backing.")
+            events, seconds = ample_events(plan)
+            with self.locks["guitar"]:
+                raw = self.plugins["guitar"](events, duration=seconds, sample_rate=SR, num_channels=2)
+            track = np.asarray(raw, dtype=np.float32)[:, round(AMPLE_LEAD_IN * SR):]
+            if not np.max(np.abs(track[:, :round((end - start) * 60 / bpm * SR)])) > .0001:
+                raise ValueError("Ample returned silence. Check that its sample library is loaded.")
+            tracks.append(track)
+        elif want_violin:
             if mode != "chords":
                 bovo = self.meta["violin"]["bovo"]
                 v_msgs, v_dur = (bovo_events if bovo else build_violin_midi_events)(plan)
@@ -437,7 +539,7 @@ class StudioEngine:
             raise ValueError("Instrument returned invalid audio.")
         payload = encode_mp3(mix)
         content_type = "audio/mpeg" if payload[:3] == b"ID3" or payload[:2] in (b"\xff\xfb", b"\xff\xf3", b"\xff\xf2") else "audio/wav"
-        if content_type == "audio/mpeg":
+        if not ample and content_type == "audio/mpeg":
             with tempfile.NamedTemporaryFile(dir=CACHE_DIR, delete=False) as f:
                 f.write(payload)
             Path(f.name).replace(cached_mp3)
@@ -697,20 +799,43 @@ def test_render(plugin_override: str = "") -> None:
         print(f"Rendered {p}")
 
 
+def render_ample(paths: list[str], plugin: str):
+    """One-off local comparisons from Stringwork plan or exported line JSON."""
+    engine = StudioEngine(ample_plugin=find_ample_plugin(plugin))
+    destination = STATE_DIR.parent / "auditions"
+    destination.mkdir(parents=True, exist_ok=True)
+    for source in paths:
+        plan = json.loads(Path(source).read_text())
+        if "loop" not in plan:
+            beats = plan["beats"]
+            end = max(n["at"] + n["d"] for n in plan["notes"])
+            plan["loop"] = [0, math.ceil(end / beats) * beats]
+        data, mime = engine.render_plan({**plan, "voice": "guitar", "mode": "lead"})
+        suffix = ".mp3" if mime == "audio/mpeg" else ".wav"
+        with tempfile.NamedTemporaryFile(dir=destination, prefix=Path(source).stem + "-ample-",
+                                         suffix=suffix, delete=False) as result:
+            result.write(data)
+            print(result.name)
+
+
 def main():
     p = argparse.ArgumentParser(description="Stringwork Studio Render Bridge (Kontakt Player / DecentSampler)")
     p.add_argument("--setup", choices=["guitar", "violin"], help="Open plugin GUI once to save voice state")
+    p.add_argument("--render-ample", nargs="+", metavar="LINE.json",
+                   help="Audition original lines privately in Ample Guitar M Lite 4, without starting a server")
     p.add_argument("--setup-bovo", action="store_true", help="Use Bovo Violin in Assisted mode")
     p.add_argument("--serve", action="store_true", help="Start headless dual-voice HTTP render bridge")
     p.add_argument("--player", action="store_true", help="Serve a session-only Bovo player with the built app")
     p.add_argument("--open-player", action="store_true", help="Open the private player in the default browser")
     p.add_argument("--test-render", action="store_true", help="Render starter guitar & violin phrases to ./studio-renders/")
-    p.add_argument("--plugin", default="", help="Optional explicit path to Kontakt .component/.vst3 or DecentSampler")
+    p.add_argument("--plugin", default="", help="Path to the installed .component or .vst3 instrument")
     p.add_argument("--host", default="127.0.0.1", help="Bind address, defaults to this Mac only")
     p.add_argument("--port", type=int, default=8787)
     args = p.parse_args()
 
-    if args.setup_bovo:
+    if args.render_ample:
+        render_ample(args.render_ample, args.plugin)
+    elif args.setup_bovo:
         setup_bovo()
     elif args.setup:
         run_setup(args.setup, find_plugin(args.plugin))

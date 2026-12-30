@@ -1,6 +1,6 @@
 import { fingerPosition, guitarSample, loadGuitarNotes, sampleBytes, trimGuitarNotes, isSampledGuitar, guitarAsset, tuningCents, type SampledGuitar } from './samples';
 import { chordTones, mod12, pitch } from '../core/theory';
-import { connectedRoom, connectedStrokes, playStroke, type Stroke } from './connected';
+import { connectedRoom, connectedStrokes, playStroke, STRING_RELEASE, type Stroke } from './connected';
 import type { Articulation, NoteEvent, PlayMode, SoundConfig, Span, VoiceId } from '../core/types';
 
 export interface PlayPlan {
@@ -311,18 +311,19 @@ function triggerPluck(
   const pick = nearestSample(bankKey, midi, vel, asset);
   if (!pick) return;
 
-  // Per-string voice stealing: damps the previous note on the SAME guitar string cleanly!
+  // The legacy voices aren't planned per string. Let a new pick damp only
+  // its own string, with the same tail as the recorded guitar banks.
   if (stringIdx >= 0) {
     for (const v of activeVoices) {
       if (v.stringIdx === stringIdx && v.endTime > when) {
         v.gain.gain.cancelScheduledValues(when);
-        v.gain.gain.setTargetAtTime(0.0001, when, 0.014);
+        v.gain.gain.setTargetAtTime(0.0001, when, STRING_RELEASE / 5);
         try {
-          v.src.stop(when + 0.065);
+          v.src.stop(when + STRING_RELEASE);
         } catch {
           // already stopped
         }
-        v.endTime = when + 0.065;
+        v.endTime = when + STRING_RELEASE;
       }
     }
   }
@@ -385,11 +386,13 @@ function clickMetronome(when: number, accent: boolean): void {
   osc.stop(when + 0.05);
 }
 
-function playConnected(stroke: Stroke, when: number) {
-  if (!ctx || !nylonRoom) return;
+function playGuitar(stroke: Stroke, when: number, voice: SampledGuitar | 'connected' = 'connected') {
+  const output = voice === 'connected' ? nylonRoom : masterGain;
+  if (!ctx || !output || !roomSend) return;
   const now = ctx.currentTime;
   activeVoices = activeVoices.filter(v => v.endTime > now);
-  activeVoices.push(playStroke(ctx, nylonRoom, stroke, when));
+  const dry = voice === 'connected' ? undefined : { voice, send: roomSend };
+  activeVoices.push(playStroke(ctx, output, stroke, when, dry));
 }
 
 /** Chord bed underneath the lead. */
@@ -428,7 +431,7 @@ function buildBackingHits(plan: PlayPlan): ScheduledHit[] {
             const dSec = Math.min(dur, s.d - offset) * beatSec;
             const volume = level * vScale * (idx === 0 ? 1 : .90);
             if (plan.voice === 'connected') {
-              playConnected({ start: 0, string: -1, asset: assets![idx], velocity: .67,
+              playGuitar({ start: 0, string: -1, asset: assets![idx], velocity: .67,
                 hold: dSec, release: .22, gain: volume }, when + strumDelay);
             } else {
               triggerPluck(guitarVoice, m, when + strumDelay, dSec, volume, -1, undefined, assets?.[idx]);
@@ -451,29 +454,20 @@ function buildBackingHits(plan: PlayPlan): ScheduledHit[] {
 function buildLeadHits(plan: PlayPlan, turn: number): ScheduledHit[] {
   if (plan.mode === 'chords') return [];
   if (plan.mode === 'turns' && turn % 2 === 1) return [];
-  if (plan.voice === 'connected') {
-    return connectedStrokes(plan.notes, plan.loop, plan.tempo).map(stroke => ({
+  const leadVoice = plan.voice === 'studio' ? 'picked' : plan.voice;
+  if (leadVoice === 'connected' || isSampledGuitar(leadVoice)) {
+    return connectedStrokes(plan.notes, plan.loop, plan.tempo, leadVoice).map(stroke => ({
       at: plan.loop[0] + stroke.start * plan.tempo / 60,
       assets: [stroke.asset],
-      run: when => playConnected(stroke, when),
+      run: when => playGuitar(stroke, when, leadVoice),
     }));
   }
-  const leadVoice: LocalVoice = plan.voice === 'studio' ? 'picked' : plan.voice;
-  const takes = new Map<number, number>();
-
   return plan.notes
     .filter((n) => n.at >= plan.loop[0] - 1e-6 && n.at < plan.loop[1] - 1e-6)
-    .map((n) => {
-      const assets = isSampledGuitar(leadVoice) ? n.spots.map(spot => {
-        const key = pitch(spot);
-        const take = takes.get(key) ?? 0;
-        takes.set(key, take + 1);
-        return guitarAsset(leadVoice, spot, n.vel ?? .74, take);
-      }) : undefined;
-      return { at: n.at, assets,
+    .map((n) => ({
+      at: n.at,
       run: (when, beatSec) => {
-        const extra = leadVoice === 'picked' || leadVoice === 'electric' ? -Math.min(.06, n.d / 8) : .15;
-        const durBeats = Math.min(n.d + (n.ring ? 1.4 : extra), plan.loop[1] - n.at + 0.6);
+        const durBeats = Math.min(n.d + (n.ring ? 1.4 : .15), plan.loop[1] - n.at + 0.6);
         const durSec = durBeats * beatSec;
         const baseVel = (n.vel ?? 0.74) / (n.spots.length > 2 ? 1.18 : n.spots.length === 2 ? 1.08 : 1.0);
         n.spots.forEach((spot, idx) => {
@@ -485,11 +479,11 @@ function buildLeadHits(plan: PlayPlan, turn: number): ScheduledHit[] {
             durSec,
             baseVel * (spot.s < 2 ? 0.85 : 1),
             leadVoice === 'violin' ? -1 : spot.s,
-            n.how, assets?.[idx],
+            n.how,
           );
         });
-      } };
-    });
+      },
+    }));
 }
 
 function collectHits(plan: PlayPlan, turn: number): ScheduledHit[] {

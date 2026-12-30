@@ -60,10 +60,12 @@ try {
   assert.equal(plans[1].tempo,78);
   await page.click('[data-swipe="pass"]');
   assert.notEqual(await page.locator('.card-title').innerText(),'Late Turn');
-  assert.match(await page.locator('.card-reason').innerText(),/in violin range/);
-  await play();
+  // Discover starts the next line automatically. Check the actual render
+  // and pitches, even if the card caption explains a different preference.
   await page.waitForFunction(()=>window.takes.length>2,null,{timeout:15000});
   await play();
+  assert.equal(plans[2].voice,'violin');
+  assert.ok(await page.evaluate(() => window.takes[2].audible));
   assert.ok(plans[2].notes.every(n=>n.spots.every(sp=>[40,45,50,55,59,64][sp.s]+sp.f>=55)));
   assert.deepEqual(errors,[]);
   console.log('ok  Paired Bovo, both tempi, exact note plan, render lengths and next playable line');
