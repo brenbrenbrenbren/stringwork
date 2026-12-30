@@ -100,9 +100,9 @@ export function savePreferences(prefs: AppPreferences): boolean {
   }
 }
 
-export function exportPrivateBackup(prefs: AppPreferences): string {
+export function exportPrivateBackup(prefs: AppPreferences, drawings?: unknown): string {
   const sound = { ...prefs.sound, studioEndpoint: '', studioToken: '' };
-  return JSON.stringify({ exportedAt: new Date().toISOString(), app: 'stringwork', data: { ...prefs, sound } }, null, 2);
+  return JSON.stringify({ exportedAt: new Date().toISOString(), app: 'stringwork', drawings, data: { ...prefs, sound } }, null, 2);
 }
 
 export function importPrivateBackup(jsonText: string): AppPreferences {

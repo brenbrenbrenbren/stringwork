@@ -4,6 +4,8 @@ An iPad-first guitar practice app. Pieces store timed notes and fingerings. Chan
 
 ## Play
 
+**Draw on the tab** in Practice or Patterns. Choose a pen color, Highlighter or Eraser. Apple Pencil draws while fingers scroll and tap. For touch drawing, enable **Finger** until you finish, then turn it off to scroll the tab. Undo also reverses Clear. Hide and Show leave the original marks intact. Each piece keeps its own drawings in local IndexedDB, including offline. Export Private Backup includes drawings. Import replaces drawings for included pieces and leaves other pieces alone. Recordings stay on this device.
+
 [Open Patterns](https://brenbrenbrenbren.github.io/stringwork/#patterns). Choose a scale and a fret range. The diagram reads like tab, with the thinnest string on top. R marks the root, peach labels mark the characteristic note and filled dots show the current phrase. Try the two lines, then follow the connecting stroke on the slide into the neighboring position. Play, Listen, looping, and recording work as in Practice. **+ Save** adds the line to Repertoire and Due today. The 54 lines are included in the offline app.
 
 [Play Late Turn with Connected nylon](https://brenbrenbrenbren.github.io/stringwork/#connected). Tap **Play** for the four-bar line at 104 bpm, without backing. Listen for the slide into bar two. To learn it slowly, tap **Options → Start slow** before you play.

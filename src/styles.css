@@ -1609,3 +1609,24 @@ kbd {
   .brand .wordmark { display:none; }
   .brand .nav-pills { justify-content:space-between; width:100%; }
 }
+
+/* Handwritten score annotations */
+.ink-layer { pointer-events:none; fill:none; stroke-linecap:round; stroke-linejoin:round; }
+.ink-buttons, .ink-tools { display:flex; align-items:center; flex-wrap:wrap; }
+.ink-buttons { border-left:1px solid var(--hairline-strong); padding-left:5px; }
+.ink-tools { gap:2px; border-top:1px solid var(--hairline-strong); }
+.score .ink-tools button, .score .ink-buttons button {
+  min-height:44px; min-width:44px; padding:0 8px; font-size:14px; color:var(--ink-soft);
+}
+.ink-tools i { display:inline-block; width:17px; height:17px; border-radius:50%; vertical-align:middle; }
+.score [data-ink][aria-pressed=true] { color:var(--amber); box-shadow:inset 0 -2px var(--amber); }
+.score [data-ink=finger] { margin-left:auto; }
+#practice-tab svg { -webkit-touch-callout:none; -webkit-user-select:none; user-select:none; }
+@media(max-width:520px) {
+  .score .ink-tools button, .score .ink-buttons button { padding-inline:4px; font-size:13px; }
+  .score .mastery-strip:has(.ink-buttons) { gap:0; }
+  .score .mastery-strip:has(.ink-buttons) .roller-label { display:none; }
+}
+.score .ink-tools:not([hidden]) + .tab-box #practice-tab {
+  max-height:clamp(200px,100dvh - 235px,64dvh);
+}

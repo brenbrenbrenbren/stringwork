@@ -4,6 +4,7 @@
  * positioned at the exact beat of each change, clean articulations (h, p, /), loop shading,
  * editable note hit targets, and a smooth synchronized playhead.
  */
+import { InkLayer, type Measure } from './ink';
 import type { Mark } from '../audio/judge';
 import { chordName, nashville, pitch } from '../core/theory';
 import type { Bar, Key, NoteEvent, Span } from '../core/types';
@@ -88,18 +89,21 @@ export class TabSheet {
   private rowsPerPage = 1;
   private pages = 1;
   private page = 0;
+  private ink?: InkLayer;
   private observer: ResizeObserver;
   private resizeFrame = 0;
 
   constructor(
     private host: HTMLElement,
     private handlers: {
+      ink?: {id:string; warn:(s:string)=>void};
       onBar?: (barIndex: number) => void;
       onNote?: (note: NoteEvent, barIndex: number) => void;
       onPage?: (index: number, count: number) => void;
     } = {},
   ) {
     host.append(this.svg);
+    if (handlers.ink) this.ink=new InkLayer(this.svg,handlers.ink.id,host.closest('main')!,handlers.ink.warn);
     this.svg.addEventListener('click', (e) => this.handleClick(e));
     // Discover has a fixed viewport. Other views grow with the score.
     this.observer = new ResizeObserver(() => {
@@ -114,6 +118,7 @@ export class TabSheet {
   }
 
   destroy(): void {
+    this.ink?.finish();
     this.observer.disconnect();
     cancelAnimationFrame(this.resizeFrame);
     this.svg.remove();
@@ -224,6 +229,7 @@ export class TabSheet {
     this.svg.setAttribute('height', String(totalH));
 
     const nodes: SVGElement[] = [];
+    const measures: Measure[]=[];
     const allNotes = s.bars.flatMap((b) => b.notes).sort((a, b) => a.at - b.at);
 
     // String names on left margin of each system row
@@ -239,6 +245,17 @@ export class TabSheet {
       const x0 = this.leftGutter + col * this.barWidth;
       const topY = this.stringY(barIdx, 5);
       const botY = topY + this.gap * 5;
+      if (this.ink) {
+        const notes=layout[barIdx].notes;
+        const times=[...new Set(notes.map(n=>n.at))].sort((a,b)=>a-b);
+        measures.push({
+          left:x0,top:topY-this.headH,width:this.barWidth,height:this.rowH,gap:this.gap,head:this.headH,
+          grid:[[barIdx*s.beats-0.25,x0],...times.map((t):[number,number]=>[t,this.beatX(t)]),[(barIdx+1)*s.beats,x0+this.barWidth]],
+          notes:notes.flatMap(n=>[...n.spots].sort((a,b)=>pitch(b)-pitch(a)).map((spot,rank)=>({
+            at:n.at,rank,x:this.beatX(n.at),y:this.stringY(barIdx,spot.s)
+          })))
+        });
+      }
       const isLooped = !!s.loop && barIdx >= s.loop[0] && barIdx < s.loop[1];
       const isSelected = s.selectedBar === barIdx;
 
@@ -390,6 +407,7 @@ export class TabSheet {
     });
 
     this.svg.replaceChildren(...nodes, this.playhead);
+    this.ink?.layout(measures);
     const firstIssue = s.marks?.[0];
     if (firstIssue) {
       const row = Math.floor(firstIssue.at / s.beats / this.across);

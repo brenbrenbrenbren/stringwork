@@ -59,6 +59,7 @@ import { shelfView } from './ui/shelf';
 import { latestTake, openTakes, recordPanel, refreshTakeIndex, takeButton } from './ui/takes';
 import { Listener } from './audio/listen';
 import { targets, type Verdict } from './audio/judge';
+import { leaveDrawing, inkButtons, inkTools, exportInk, restoreInk } from './ui/ink';
 import { TabSheet } from './ui/tab';
 
 type View = 'discover' | 'practice' | 'write';
@@ -846,6 +847,7 @@ function renderMain(): void {
     else $(selector).removeAttribute('aria-current');
   }
   stage.classList.toggle('score', view === 'practice');
+  if (view !== 'practice' || earFirst) leaveDrawing();
   if (view === 'discover') renderDiscover(stage);
   else if (view === 'practice') renderPractice(stage);
   else renderWrite(stage);
@@ -1261,9 +1263,11 @@ function renderPractice(stage: HTMLElement): void {
         <span class="roller-label">${mastered ? 'Learned' : '3-Key Goal'}</span>
         ${masteryChips}
         <button class="ghost" data-act="open-repertoire">Switch</button>
+        ${earFirst ? '' : inkButtons}
       </div>
     </div>
 
+    ${earFirst ? '' : inkTools}
     <div class="tab-box">
       <div class="tab-scroll" id="practice-tab"></div>
       ${
@@ -1322,6 +1326,7 @@ function renderPractice(stage: HTMLElement): void {
   updateTakeControls();
   refreshTempo();
   activeSheet = new TabSheet($('#practice-tab', stage), {
+    ink:{id:practiceOriginId,warn:toast},
     onBar: (barIdx) => {
       selectedNote = null;
       selectedBar = selectedBar === barIdx ? null : barIdx;
@@ -2253,7 +2258,7 @@ document.addEventListener('click', async (e) => {
       openInPractice(draftSource, { tonic: draftLick.key.tonic });
       break;
     case 'export-backup': {
-      const blob = new Blob([exportPrivateBackup(prefs)], { type: 'application/json' });
+      const blob = new Blob([exportPrivateBackup(prefs,await exportInk())], { type: 'application/json' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
@@ -2271,7 +2276,10 @@ document.addEventListener('click', async (e) => {
         const file = input.files?.[0];
         if (!file) return;
         try {
-          prefs = importPrivateBackup(await file.text());
+          const text = await file.text();
+          const restored = importPrivateBackup(text);
+          await restoreInk(JSON.parse(text).drawings);
+          prefs = restored;
           stopAllAudio();
           leaveSet();
           availableVoices(prefs);
