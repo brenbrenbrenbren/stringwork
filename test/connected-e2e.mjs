@@ -46,6 +46,7 @@ try {
   assert.equal(await page.locator('.practice-title').innerText(), 'Late Turn');
   assert.equal(await voice(), 'Connected nylon');
   assert.match(await tempo(), /^100% · 104 bpm/);
+  await page.locator('[data-act=tools]').click();
   assert.equal(await page.locator('[data-mode="lead"]').getAttribute('aria-pressed'), 'true');
   assert.equal(await page.locator('.tab-fret').count(), 30);
   if (out) await page.screenshot({ path: out + '/late-turn.png' });

@@ -4,7 +4,7 @@ An iPad-first guitar practice app. Pieces store timed notes and fingerings. Chan
 
 ## Play
 
-[Play Late Turn with Connected nylon](https://brenbrenbrenbren.github.io/stringwork/#connected). Tap **Play** for the four-bar line at 104 bpm, without backing. Listen for the slide into bar two. To learn it slowly, tap **Start slow** before you play.
+[Play Late Turn with Connected nylon](https://brenbrenbrenbren.github.io/stringwork/#connected). Tap **Play** for the four-bar line at 104 bpm, without backing. Listen for the slide into bar two. To learn it slowly, tap **Options → Start slow** before you play.
 
 [Open Discover](https://brenbrenbrenbren.github.io/stringwork/#discover). One lick fills the screen. If the first one is silent, tap the card once. The next lick starts automatically after each swipe. The tab follows the music. Tap a page arrow to stop and study a longer line.
 
@@ -18,6 +18,16 @@ An iPad-first guitar practice app. Pieces store timed notes and fingerings. Chan
 - **Optional local Wi-Fi copy** — On the Mac, double-click `Start on iPad.command` and scan the QR code on the same trusted Wi-Fi. Leave the Terminal window open for page reloads. Control-C stops sharing. The launcher serves just the built player on port 4176. Anyone who can reach that port can load the player.
 - **Optional Bovo violin** — After [Mac plugin setup](docs/SOUND_RESEARCH.md), double-click `Start Bovo.command`. The Mac opens a separate player. On the same trusted private Wi-Fi, scan its QR code on the iPad. Leave the window open, then press Control-C to end the session. The private player has separate browser storage. The public site always works without the Mac.
 - **Storage** — Keep using the same address and browser. Mac, iPad, file and web addresses have separate storage. Use Sound → Export Private Backup to move your lines and progress. Backups omit studio connection credentials. Keep the musical content and ratings private. Live microphone recording requires a secure context such as HTTPS or localhost. You can open existing recordings over local Wi-Fi.
+
+## Listen and check a rep
+
+[Open Practice](https://brenbrenbrenbren.github.io/stringwork/#practice). Play previews the music. **Listen** requests microphone access and gives you a bar of clicks before each rep. Stay quiet during the count-in. The app listens for the pitches on the visible tab in their written order, including the selected loop and transposition. Only the click plays. The microphone starts off on every visit. Stop, changing pieces, switching views and leaving the page release it. Listen keeps no takes and sends no audio to a server.
+
+The score marks × missed or wrong pitches, ‹ rushed entries, › late entries and + extra attacks. The last call stays available during the next rep. Tap **Mark Clean** or **Mark Miss** to pause and replace it, including the speed and review change. Three clean reps add four percentage points of the written tempo. A miss takes off five. **Lock tempo** holds the speed without blocking key progress. Melody only stays a rehearsal, just like manual grading.
+
+Use the built-in mic near the guitar, with the click at a comfortable level. Listen estimates room noise and click delay during the count-in. Quiet, interrupted, overloaded or unclear input gives **No grade**. Octave doublings can sound like a single note and its overtones, so use Melody only or grade those by hand. Fast slurs, long ringing tails and other instruments can confuse the detector. Listen checks pitches and entrances, not which finger or string you used.
+
+**Options** holds the mix, slow ramp, Ear-first and Finger Session. **Record Me** is separate and saves audio only when explicitly requested.
 
 ## Practice without Wi-Fi
 

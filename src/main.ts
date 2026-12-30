@@ -55,6 +55,8 @@ import { esc } from './ui/html';
 import { mountOffline } from './ui/offline';
 import { shelfView } from './ui/shelf';
 import { latestTake, openTakes, recordPanel, refreshTakeIndex, takeButton } from './ui/takes';
+import { Listener } from './audio/listen';
+import { targets, type Verdict } from './audio/judge';
 import { TabSheet } from './ui/tab';
 
 type View = 'discover' | 'practice' | 'write';
@@ -242,6 +244,7 @@ function resetRun() {
 }
 
 function stopAllAudio(): void {
+  closeListening();
   audioRequest++;
   clearTimeout(warmTimer);
   if (cardListenStart) {
@@ -461,6 +464,7 @@ function refreshAudio() {
 }
 
 async function togglePlay(): Promise<void> {
+  if (coach) { stopListening(); return; }
   if (engine.isPlaying() && !engine.awaitingGesture()) {
     stopAllAudio();
     refreshPlayButtons();
@@ -483,6 +487,7 @@ function refreshPlayButtons(): void {
 /* ---------- Persistent Global Key Roller ---------- */
 
 function retunePractice(tonic: number) {
+  closeListening();
   recorder.stopRecording();
   if (playingTake) stopAllAudio();
   selectedNote = null;
@@ -780,6 +785,7 @@ function renderShell(): void {
   activeSheet?.destroy();
   activeSheet = null;
   const app = $('#app');
+  const message = $('#toast');
   app.innerHTML = `
     <header class="topbar">
       <div class="brand">
@@ -800,6 +806,7 @@ function renderShell(): void {
     <main class="stage" id="stage"></main>
     <dialog class="sheet" id="modal"></dialog>
   `;
+  $('.topbar').after(message);
   wireRoller();
   renderMain();
   startCard();
@@ -812,6 +819,7 @@ function renderMain(): void {
   refreshSoundLabel();
   const stage = $('#stage');
   $('#app').classList.toggle('discovering', view === 'discover' && discoverFilter !== 'repertoire');
+  stage.classList.toggle('score', view === 'practice');
   if (view === 'discover') renderDiscover(stage);
   else if (view === 'practice') renderPractice(stage);
   else renderWrite(stage);
@@ -1013,6 +1021,130 @@ async function toggleRecording() {
   }
 }
 
+let toolsOpen = false;
+let locked = false;
+type Attempt = {
+  before: ReturnType<typeof createProgress>;
+  speed: number;
+  streak: number;
+  at: number;
+  locked: boolean;
+  verdict: Verdict;
+  grade: Verdict['grade'];
+};
+let coach: { mic?: Listener; streak: number; last?: Attempt; message?: string } | undefined;
+
+function closeListening() {
+  coach?.mic?.stop();
+  coach = undefined;
+}
+
+function stopListening() {
+  if (!coach?.mic) return;
+  coach.mic.stop();
+  coach.mic = undefined;
+  if (!coach.last) coach = undefined;
+  renderMain();
+}
+
+function applyResult(rep: Attempt, clean: boolean) {
+  if (!coach) return;
+  const streak = clean ? rep.streak + 1 : 0;
+  const step = rep.locked ? 0 : !clean ? -5 : streak === 3 ? 4 : 0;
+  const nextPct = Math.max(25, Math.min(130, rep.speed + step));
+  const result = recordPracticeRep(rep.before, practiceShift(), clean, rep.speed, { at: rep.at, nextPct });
+  if (!melodyActive(practiceLick)) {
+    prefs.progress[practiceOriginId] = result.next;
+    persist();
+  }
+  practiceSpeedPct = nextPct;
+  coach.streak = streak % 3;
+  rep.grade = clean ? 'clean' : 'miss';
+}
+
+function overrideGrade(clean: boolean) {
+  const rep = coach?.last;
+  if (!coach || !rep || rep.grade === (clean ? 'clean' : 'miss')) return;
+  // Stop the count-in at the superseded speed. Replay the original
+  // transaction, including its timestamp, rather than adding another rep.
+  coach.mic?.stop();
+  coach.mic = undefined;
+  applyResult(rep, clean);
+  renderMain();
+}
+
+function beginListening() {
+  if (recorder.recordingState() !== 'idle') return toast('Finish recording before listening.');
+  if (!targets(makePlan()).length) return toast('Select a bar with notes first.');
+  const previous = coach;
+  ramp = autoNext = earFirst = false;
+  stopAllAudio();
+  selectedBar = selectedNote = null;
+  coach = previous ?? { streak: 0 };
+  coach.message = '';
+  const session = coach;
+  const mic = new Listener({
+    phrase: makePlan,
+    tick(beat, count, bar) {
+      activeSheet?.movePlayhead(beat);
+      const status = document.getElementById('mic-beat');
+      if (!status) return;
+      const text = count ? (bar ? 'Play · Bar ' + bar : 'Count in') + ' · ' + count : 'Listen';
+      if (status.textContent !== text) status.textContent = text;
+    },
+    result(verdict) {
+      if (coach !== session) return;
+      const rep: Attempt = {
+        before: prefs.progress[practiceOriginId] ?? createProgress(practiceOriginId, 'practice'),
+        speed: practiceSpeedPct, streak: session.streak, at: Date.now(), locked, verdict, grade: verdict.grade,
+      };
+      session.last = rep;
+      if (verdict.grade === 'unclear') session.mic = undefined;
+      else applyResult(rep, verdict.grade === 'clean');
+      renderMain();
+      $('.coach').scrollIntoView({ block: 'nearest' });
+    },
+    problem(message) {
+      if (coach !== session) return;
+      session.mic = undefined;
+      session.message = message;
+      renderMain();
+    },
+  });
+  session.mic = mic;
+  renderMain();
+  void mic.start();
+  $('.coach').scrollIntoView({block: 'nearest'});
+}
+
+function listeningPanel() {
+  const { mic, last, message, streak } = coach!;
+  const bpm = (pct: number) => Math.round(practiceLick.tempo * pct / 100);
+  const tempo = (last && last.speed !== practiceSpeedPct ? bpm(last.speed) + ' → ' : '') + bpm(practiceSpeedPct) + ' bpm';
+  const corrected = last && last.grade !== last.verdict.grade;
+  const label = last?.grade === 'clean' ? 'Clean' : last?.grade === 'miss' ? 'Miss' : 'No grade';
+  const detail = last?.verdict.grade === 'unclear' && !corrected ? last.verdict.message :
+    last?.verdict.grade === 'miss' && !corrected ? [...new Set(last.verdict.marks.map(m =>
+      ({ early: '‹ Rushed', late: '› Late', missed: '× Missed', extra: '+ Extra' })[m.kind]))].join('   ') :
+    corrected ? 'Corrected' : !locked && streak ? streak + '/3 toward faster' : '';
+  return `<section class="coach">
+    <div class="listen-line">
+      <button data-act="${mic ? 'listen-stop' : 'listen-again'}" class="primary">${mic ? 'Stop' : 'Listen again'}</button>
+      <strong id="mic-beat">${mic ? last ? 'Next rep' : 'Starting…' : 'Mic off'}</strong>
+      <span>${tempo}</span>
+      <button data-act="listen-lock" aria-pressed="${locked}">${locked ? 'Locked' : 'Lock tempo'}</button>
+    </div>
+    ${message ? `<p role="alert">${esc(message)}</p>` : ''}
+    ${last ? `<div class="listen-line" role="status" data-grade="${last.grade}">
+      <div><b>${label}</b> ${detail}</div>
+      ${last.grade !== 'miss' ? '<button data-act="listen-miss">Mark Miss</button>' : ''}
+      ${last.grade !== 'clean' ? '<button data-act="listen-clean">Mark Clean</button>' : ''}
+    </div>` : mic ? '<p>Play after one bar of clicks. Audio stays here and isn’t saved.</p>' : ''}
+    ${melodyActive(practiceLick) ? '<p>Melody only · Add harmony to count toward mastery.</p>' : ''}
+    ${!mic ? '<button data-act="listen-done">Done</button>' : ''}
+  </section>`;
+}
+
 function renderPractice(stage: HTMLElement): void {
   const solo = melodyActive(practiceLick);
   const mix = activePracticeMix();
@@ -1028,7 +1160,7 @@ function renderPractice(stage: HTMLElement): void {
     ${!reviewQueue && list.length < 2 ? 'disabled' : ''}>${lastReview ? 'Finish' : 'Next →'}</button>`;
   const playButton = `<button class="primary play-big" data-role="play-btn" data-idle-label="Play" data-act="play">${engine.isPlaying() ? 'Stop' : 'Play'}</button>`;
   const grades = `<button class="clay" data-act="rep-miss" title="Drop tempo 6% (Shortcut: X)">Miss</button>
-    <button class="sage" data-act="rep-clean" title="Raise tempo & build 3-key mastery (Shortcut: C)">Clean +</button>`;
+    <button class="sage" data-act="rep-clean" title="Raise tempo & build 3-key mastery (Shortcut: C)">Clean</button>`;
 
   const masteryChips = MASTERY_SHIFTS.map((shift) => {
     const km = prog.keys.find((k) => k.shift === shift);
@@ -1102,7 +1234,6 @@ function renderPractice(stage: HTMLElement): void {
         <span class="roller-label">${mastered ? 'Learned' : '3-Key Goal'}</span>
         ${masteryChips}
         <button class="ghost" data-act="open-repertoire">Switch</button>
-        ${saved ? '' : nextButton}
       </div>
     </div>
 
@@ -1119,32 +1250,33 @@ function renderPractice(stage: HTMLElement): void {
       }
     </div>
 
+    ${coach ? listeningPanel() : `
+    <div class="transport ${saved ? 'review-controls' : ''}">
+      ${playButton}
+      <button data-act="listen" aria-pressed="false" aria-label="Listen" title="Grade my playing with the microphone">
+        <svg aria-hidden="true" width="21" height="21" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 10v4m4-9v14m5-17v20m5-15v10m4-7v4"/></svg>Listen</button>
+      ${grades}${nextButton}
+    </div>
     ${contextHtml}
-
-    ${saved ? `<div class="review-controls">${playButton}${grades}${nextButton}</div>` : ''}
     <div id="take-panel" hidden></div>
     <section class="practice-deck">
       ${ramp || autoNext || mix === 'turns' ? `<div class="pass-status">
-        <span>${ramp ? 'Start at ' + prefs.rampStart + '% · +5% per ' + (mix === 'turns' ? 'pair' : 'loop') + ' up to 100%' : autoNext ? 'Three plays per piece' : 'Take turns'}</span>
+        <span>${ramp ? 'Ramp +5%' : autoNext ? 'Three plays per piece' : 'Take turns'}</span>
         <strong data-pass aria-live="polite"></strong></div>` : ''}
       <div class="deck-row">
-        <div class="deck-group">
-          ${saved ? '' : playButton}
-          <div class="stepper" role="group" aria-label="Tempo">
-            <button data-speed="-5" aria-label="Slower">−</button>
-            <output data-tempo></output>
-            <button data-speed="5" aria-label="Faster">+</button>
-          </div>
-          <button data-act="ramp" aria-pressed="${ramp}" title="Start slowly and add five percentage points each repetition">${ramp ? 'Ramp +5%' : 'Start slow'}</button>
-          ${melodyButton(practiceLick)}
-          <button data-act="toggle-ear" aria-pressed="${earFirst}">Ear-first</button>
-          ${loopBars ? `<button data-act="clear-loop" aria-pressed="true">Loop ${loopBars[0] + 1}–${loopBars[1]} ×</button>` : ''}
+        <div class="stepper" role="group" aria-label="Tempo">
+          <button data-speed="-5" aria-label="Slower">−</button>
+          <output data-tempo></output>
+          <button data-speed="5" aria-label="Faster">+</button>
         </div>
-
-        ${saved ? '' : `<div class="deck-group">${grades}</div>`}
+        <div id="record-controls"></div>
       </div>
-
       <div class="deck-row">
+        ${melodyButton(practiceLick)}
+        ${loopBars ? `<button data-act="clear-loop" aria-pressed="true">Loop ${loopBars[0] + 1}–${loopBars[1]} ×</button>` : ''}
+        <button class="tools-toggle" data-act="tools" aria-expanded="${toolsOpen}">${icon('taste')} Options</button>
+      </div>
+      <div class="tools" ${toolsOpen ? '' : 'hidden'}>
         <div class="seg" role="group" aria-label="Playback mix">
           <button data-mode="both" aria-pressed="${mix === 'both'}">Line + Chords</button>
           <button data-mode="turns" aria-pressed="${mix === 'turns'}">Take Turns</button>
@@ -1152,11 +1284,12 @@ function renderPractice(stage: HTMLElement): void {
           <button data-mode="chords" aria-pressed="${mix === 'chords'}">Chords Only</button>
         </div>
         <div class="deck-group">
-          <div class="deck-group" id="record-controls"></div>
+          <button data-act="ramp" aria-pressed="${ramp}">${ramp ? 'Ramp +5%' : 'Start slow'}</button>
+          <button data-act="toggle-ear" aria-pressed="${earFirst}">Ear-first</button>
           <button data-act="start-smart-session">Finger Session</button>
         </div>
       </div>
-    </section>
+    </section>`}
   `;
 
   updateTakeControls();
@@ -1190,7 +1323,8 @@ function renderPractice(stage: HTMLElement): void {
     selectedBar,
     selectedNote,
     loop: loopBars,
-    interactive: true,
+    interactive: !coach,
+    marks: coach?.last?.grade === 'miss' && coach.last.verdict.grade === 'miss' ? coach.last.verdict.marks : [],
   });
 }
 
@@ -1536,6 +1670,10 @@ document.addEventListener('click', async (e) => {
     return;
   }
 
+  if (coach && !target.dataset.act?.startsWith('listen-')) {
+    closeListening();
+    renderMain();
+  }
   if (target.dataset.nav) {
     stopAllAudio();
     leaveSet();
@@ -1705,6 +1843,32 @@ document.addEventListener('click', async (e) => {
   if (!act) return;
 
   switch (act) {
+    case 'tools':
+      toolsOpen = !toolsOpen;
+      target.setAttribute('aria-expanded', String(toolsOpen));
+      $('.tools').hidden = !toolsOpen;
+      if (toolsOpen) $('.tools').scrollIntoView({ block: 'nearest' });
+      break;
+    case 'listen':
+    case 'listen-again':
+      beginListening();
+      break;
+    case 'listen-stop':
+      stopListening();
+      break;
+    case 'listen-done':
+      closeListening();
+      renderMain();
+      break;
+    case 'listen-lock':
+      locked = !locked;
+      target.setAttribute('aria-pressed', String(locked));
+      target.textContent = locked ? 'Locked' : 'Lock tempo';
+      break;
+    case 'listen-clean':
+    case 'listen-miss':
+      overrideGrade(act === 'listen-clean');
+      break;
     case 'repertoire':
       showDiscovery('repertoire');
       break;
@@ -2141,10 +2305,12 @@ document.addEventListener('keydown', (e) => {
     setHomeTonic(prefs.homeTonic + 1);
   } else if (low === f.clean && view === 'practice') {
     e.preventDefault();
-    document.querySelector<HTMLButtonElement>('[data-act="rep-clean"]')?.click();
+    if (coach) overrideGrade(true);
+    else document.querySelector<HTMLButtonElement>('[data-act="rep-clean"]')?.click();
   } else if (low === f.miss && view === 'practice') {
     e.preventDefault();
-    document.querySelector<HTMLButtonElement>('[data-act="rep-miss"]')?.click();
+    if (coach) overrideGrade(false);
+    else document.querySelector<HTMLButtonElement>('[data-act="rep-miss"]')?.click();
   } else if (low === f.record && view === 'practice') {
     e.preventDefault();
     document.querySelector<HTMLButtonElement>('[data-act="record"]')?.click();
@@ -2172,7 +2338,9 @@ function startPlayheadLoop(): void {
   rafId = requestAnimationFrame(tick);
 }
 
+window.addEventListener('pagehide', stopListening);
 document.addEventListener('visibilitychange', () => {
+  if (document.hidden) stopListening();
   if (document.hidden) {
     recorder.stopRecording();
     updateTakeControls();
@@ -2188,6 +2356,7 @@ document.addEventListener('visibilitychange', () => {
 });
 
 window.addEventListener('hashchange', () => {
+  if (location.hash === '#practice') { stopAllAudio(); view = 'practice'; renderShell(); }
   if (location.hash === '#repertoire') showDiscovery('repertoire');
   if (location.hash === '#discover') showDiscovery('for-you');
   if (location.hash === '#offline') {

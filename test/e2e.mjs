@@ -80,6 +80,7 @@ try {
     if (out) await page.screenshot({ path: `${out}/ipad_practice.png` });
 
     // Test Ear-First veil
+    await page.locator('[data-act=tools]').click();
     await page.click('[data-act="toggle-ear"]');
     await page.waitForSelector('.ear-veil');
     if (out) await page.screenshot({ path: `${out}/ipad_practice_ear.png` });

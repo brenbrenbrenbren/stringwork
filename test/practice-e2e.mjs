@@ -32,6 +32,7 @@ try {
   await page.goto(url);
   await button('play').waitFor();
   assert.equal(await button('open-sound').innerText(), 'Fingerstyle');
+  await page.locator('[data-act=tools]').click();
   await button('ramp').click();
   assert.match(await status(),/^50%/);
   await snapshot('ramp');

@@ -8,12 +8,13 @@
     "build": "tsc --noEmit && vite build && node scripts/portable.mjs",
     "preview": "vite preview --host",
     "test": "vitest run",
-    "test:e2e": "npm run build && node test/e2e.mjs && node test/discover-e2e.mjs && node test/practice-e2e.mjs && node test/melody-e2e.mjs && node test/connected-e2e.mjs && node test/home-key-e2e.mjs && node test/reviews-e2e.mjs && node test/device-e2e.mjs && node test/ipad.mjs"
+    "test:e2e": "npm run build && node test/e2e.mjs && node test/discover-e2e.mjs && node test/practice-e2e.mjs && node test/melody-e2e.mjs && node test/connected-e2e.mjs && node test/home-key-e2e.mjs && node test/reviews-e2e.mjs && node test/device-e2e.mjs && node test/listen-e2e.mjs && node test/ipad.mjs"
   },
   "dependencies": {
     "@fontsource/dm-sans": "^5.2.5",
     "@fontsource/jetbrains-mono": "^5.2.5",
     "@fontsource/newsreader": "^5.2.5",
+    "fft.js": "^4.0.4",
     "midi-file": "^1.2.4",
     "pitchy": "^4.1.0",
     "qrcode-terminal": "^0.12.0"

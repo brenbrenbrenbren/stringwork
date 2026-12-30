@@ -187,7 +187,8 @@ export function createProgress(lickId: string, shelf: LickProgress['shelf'] = 'r
 
 /**
  * Record a Clean or Missed rep in a specific transposition shift.
- * Clean raises tempo (+4%) and builds streak; 3 clean reps at >=95% certifies that key.
+ * Three clean reps played at >=95% certify a key. Listen has its own
+ * tempo ladder, separate from the streak that certifies a key.
  * A lick counts as fully Learned only when all 3 keys (home + fourth + whole-step down) are certified!
  */
 export function recordPracticeRep(
@@ -195,8 +196,9 @@ export function recordPracticeRep(
   keyShift: number,
   clean: boolean,
   playedPct?: number,
+  listen?: { at: number; nextPct: number },
 ): { next: LickProgress; keyCertifiedNow: boolean; fullyMasteredNow: boolean; newTempoPct: number; suggestTightLoop: boolean } {
-  const now = Date.now();
+  const now = listen?.at ?? Date.now();
   const next: LickProgress = structuredClone(progress);
   let km = next.keys.find((k) => k.shift === keyShift);
   if (!km) {
@@ -211,14 +213,14 @@ export function recordPracticeRep(
 
   if (clean) {
     km.streak = km.tempoPct >= 95 ? km.streak + 1 : 0;
-    km.tempoPct = Math.min(125, km.tempoPct + (km.tempoPct < 95 ? 5 : 4));
+    km.tempoPct = listen?.nextPct ?? Math.min(125, km.tempoPct + (km.tempoPct < 95 ? 5 : 4));
     if (km.tempoPct >= 95 && km.streak >= 3) {
       km.cleanAtTarget = true;
     }
   } else {
     suggestTightLoop = km.streak === 0; // consecutive miss -> loop the tough half
     km.streak = 0;
-    km.tempoPct = Math.max(25, km.tempoPct - 6);
+    km.tempoPct = listen?.nextPct ?? Math.max(25, km.tempoPct - 6);
   }
 
   km.lastPracticed = now;

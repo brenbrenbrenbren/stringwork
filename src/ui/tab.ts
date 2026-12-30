@@ -4,7 +4,8 @@
  * positioned at the exact beat of each change, clean articulations (h, p, /), loop shading,
  * editable note hit targets, and a smooth synchronized playhead.
  */
-import { chordName, nashville } from '../core/theory';
+import type { Mark } from '../audio/judge';
+import { chordName, nashville, pitch } from '../core/theory';
 import type { Bar, Key, NoteEvent, Span } from '../core/types';
 
 export interface TabRenderState {
@@ -19,6 +20,7 @@ export interface TabRenderState {
   loop: [number, number] | null;
   interactive?: boolean;
   compact?: boolean;
+  marks?: Mark[];
 }
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -120,7 +122,7 @@ export class TabSheet {
   update(next: TabRenderState): void {
     this.state = next;
     this.page = 0;
-    this.gap = next.compact ? 16 : 19;
+    this.gap = next.compact ? 16 : next.marks ? 24 : 19;
     this.headH = next.compact ? 54 : 62;
     this.footH = next.compact ? 28 : 34;
     this.rowH = this.headH + this.gap * 5 + this.footH;
@@ -191,7 +193,7 @@ export class TabSheet {
     const spacing = layout.map((bar, i) => fretSpacing(bar, i * s.beats, s.beats));
     const minBarW = Math.max(s.compact ? 162 : sparseFive ? 168 : 195, ...spacing.map(b => b.minimum));
     const avail = width - this.leftGutter - 4;
-    const candidates = s.bars.length === 5 ? [5, 4, 2, 1] : [4, 2, 1];
+    const candidates = s.marks && s.bars.length === 4 && avail < 1120 ? [2, 1] : s.bars.length === 5 ? [5, 4, 2, 1] : [4, 2, 1];
     this.across = candidates.find((cols) => cols <= s.bars.length && avail / cols >= minBarW) ?? 1;
     if (s.compact && this.host.clientHeight >= 390 && s.bars.length === 4) this.across = Math.min(2, this.across);
     if (s.bars.length < this.across) this.across = Math.max(1, s.bars.length);
@@ -199,6 +201,12 @@ export class TabSheet {
     this.positions = spacing.map(b => b.layout(this.barWidth));
 
     const rows = Math.ceil(s.bars.length / this.across);
+    if (s.marks) {
+      // Fit two complete systems on a music stand, including the stems.
+      const available = parseFloat(getComputedStyle(this.host).maxHeight);
+      this.gap = Math.min(30, Math.max(19, Math.floor((available - 198) / 10)));
+      this.rowH = this.headH + this.gap * 5 + this.footH;
+    }
     if (s.compact) {
       this.compactHeight = this.host.clientHeight;
       const height = Math.max(124, this.compactHeight - 6);
@@ -289,6 +297,7 @@ export class TabSheet {
 
         note.spots.forEach((spot, spotIdx) => {
           const y = this.stringY(barIdx, spot.s);
+          const issue = s.marks?.find(m => m.at === note.at && m.midi === pitch(spot));
           const padW = spot.f >= 10 ? 22 : 15;
 
           if (note.how) {
@@ -323,7 +332,7 @@ export class TabSheet {
 
           nodes.push(
             svgEl('rect', {
-              class: chosen ? 'tab-pill active' : 'tab-pill',
+              class: issue ? 'tab-pill issue ' + issue.kind : chosen ? 'tab-pill active' : 'tab-pill',
               x: x - padW / 2 - (chosen ? 3 : 1),
               y: y - (chosen ? 10 : 8),
               width: padW + (chosen ? 6 : 2),
@@ -333,7 +342,7 @@ export class TabSheet {
             svgEl(
               'text',
               {
-                class: chosen ? 'tab-fret active' : note.ring ? 'tab-fret ring' : 'tab-fret',
+                class: issue ? 'tab-fret issue' : chosen ? 'tab-fret active' : note.ring ? 'tab-fret ring' : 'tab-fret',
                 x,
                 y: y + 5.5,
                 'text-anchor': 'middle',
@@ -341,6 +350,11 @@ export class TabSheet {
               [String(spot.f)],
             ),
           );
+          if (issue) {
+            nodes.push(svgEl('text', { x, y: botY + 29, 'text-anchor': 'middle',
+              class: 'issue-sign ' + issue.kind, 'aria-label': issue.kind },
+              [({ missed: '×', early: '‹', late: '›', extra: '+' })[issue.kind]]));
+          }
         });
       }
 
@@ -351,7 +365,7 @@ export class TabSheet {
         return { at, d: Math.min(ownD, nextAt - at) };
       });
       uniqueTimes.forEach((t, idx) => {
-        if (t.d >= 3.4) return;
+        if (s.marks?.some(m => m.at === t.at) || t.d >= 3.4) return;
         const x = this.beatX(t.at);
         const yTop = botY + 11;
         const h = 13;
@@ -376,6 +390,11 @@ export class TabSheet {
     });
 
     this.svg.replaceChildren(...nodes, this.playhead);
+    const firstIssue = s.marks?.[0];
+    if (firstIssue) {
+      const row = Math.floor(firstIssue.at / s.beats / this.across);
+      this.host.scrollTop = row * this.rowH;
+    }
     if (s.compact) this.setPage(Math.min(this.pages - 1, this.page));
     this.activeRow = -1;
   }

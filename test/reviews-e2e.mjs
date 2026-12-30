@@ -140,7 +140,7 @@ try {
   for (const width of [320, 390, 744, 1133]) {
     await page.setViewportSize({ width, height: width === 320 ? 640 : width === 1133 ? 744 : 844 });
     await page.waitForTimeout(90);
-    assert.ok(await page.locator('.review-controls button').evaluateAll(nodes => nodes.length === 4 && nodes.every(n => {
+    assert.ok(await page.locator('.review-controls button').evaluateAll(nodes => nodes.length === 5 && nodes.every(n => {
       const b = n.getBoundingClientRect();
       return b.left >= 0 && b.right <= innerWidth && b.bottom <= innerHeight && b.height >= 44 && b.width >= 44
         && document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2) === n;

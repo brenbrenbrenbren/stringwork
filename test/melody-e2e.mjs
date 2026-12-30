@@ -65,6 +65,7 @@ try {
   assert.match(await tempo(), /^75% · 54 bpm/);
   await snapshot('harmony');
 
+  await page.locator('[data-act=tools]').click();
   await page.locator('[data-mode="chords"]').tap();
   await toggle();
   assert.deepEqual(await frets(), melody);

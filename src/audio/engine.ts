@@ -374,11 +374,17 @@ function triggerPluck(
   activeVoices.push({ src, gain, endTime: stopAt, stringIdx });
 }
 
-function clickMetronome(when: number, accent: boolean): void {
+export function clickMetronome(when: number, accent: boolean, listening = false): void {
   if (!ctx || !masterGain) return;
-  const osc = new OscillatorNode(ctx, { type: 'sine', frequency: accent ? 1180 : 880 });
+  // A brief, high tick can be picked out of the room during the count-in
+  // without putting any fundamentals in the guitar detector's passband.
+  const frequency = listening ? (accent ? 2750 : 2300) : (accent ? 1180 : 880);
+  const osc = new OscillatorNode(ctx, { type: 'sine', frequency });
   const g = new GainNode(ctx, { gain: 0.0001 });
-  g.gain.setValueAtTime(accent ? 0.14 : 0.08, when);
+  if (listening) {
+    g.gain.setValueAtTime(.0001, when);
+    g.gain.linearRampToValueAtTime(accent ? .115 : .078, when + .003);
+  } else g.gain.setValueAtTime(accent ? 0.14 : 0.08, when);
   g.gain.exponentialRampToValueAtTime(0.0001, when + 0.042);
   osc.connect(g).connect(masterGain);
   trackSource(osc);
@@ -624,7 +630,7 @@ async function queueNext(player: Transport) {
 // player so the next tap can resume the same context inside a user gesture.
 export class AudioLocked extends Error {}
 
-async function resumeAudio(c: AudioContext) {
+export async function resumeAudio(c: AudioContext) {
   const active = () => c.state === 'running';
   if (active()) return;
   const locked = new AudioLocked('Tap Play to start the sound.');
