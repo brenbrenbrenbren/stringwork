@@ -69,9 +69,18 @@ try {
   assert.equal(await page.locator('.sound-btn').innerText(), 'Connected nylon');
   await snapshot('feed');
   await act('players');
-  assert.equal(await page.locator('.player-entry a').count(),5);
-  assert.match(await page.locator('.player-entry').first().innerText(),/Bryan Sutton/);
+  assert.equal(await page.locator('.player-list button').count(),15);
+  assert.equal(await page.locator('.player-list em').count(),10);
+  await page.setViewportSize({width:390,height:844});
+  await snapshot('players');
+  await page.locator('.player-list button').first().tap();
+  assert.equal(await page.locator('.player-entry a').count(),3);
+  assert.equal(await page.locator('.player-entry [data-pick-practice]').count(),2);
+  assert.match(await page.locator('.player-entry').first().innerText(),/Brittany Haas/);
   await snapshot('notebook');
+  await page.locator('#modal [data-act=players]').tap();
+  assert.equal(await page.locator('.player-list em').count(),9);
+  await page.setViewportSize({width:1133,height:744});
   await act('close-modal');
   if (safari) {
     await page.waitForFunction(() => window.strikes.length || document.getElementById('listen-hint')?.innerText.includes('Tap the card'));
@@ -164,7 +173,7 @@ try {
   console.log('ok  No repeats, explicit replay, new variations saved as notes');
   await page.evaluate(()=>localStorage.clear());
   await page.reload();
-  for(const [width,height] of [[744,1133],[390,844],[360,780],[375,667],[844,390],[390,844]]) {
+  for(const [width,height] of [[744,1133],[390,844],[320,640],[360,780],[375,667],[844,390],[390,844]]) {
     await page.setViewportSize({width,height});
     await page.waitForTimeout(250);
     await checkHome();
@@ -174,6 +183,7 @@ try {
       const b = await page.locator(sel).boundingBox();
       assert.ok(b.width>=44 && b.height>=44 && b.x>=0 && b.y>=0 && b.x+b.width<=width+1 && b.y+b.height<=height+1,JSON.stringify({width, height, sel,b}));
     }
+    assert.ok(await page.locator('.filter-tabs').evaluate(t=>t.scrollWidth<=t.clientWidth+1),'filters at '+width);
     await snapshot('feed-'+width);
     const keep=await page.locator('[data-swipe="like"]').boundingBox();
     assert.ok(keep.y+keep.height<=height, JSON.stringify({width,height,keep}));

@@ -3,15 +3,37 @@ import { describeLick, traitName } from '../core/taste';
 import type { AppPreferences, Lick } from '../core/types';
 import { esc } from './html';
 
+function reference(kind:string,[url,title]:[string,string]) {
+  const href=url.startsWith('https://')?url:'https://www.youtube.com/watch?v='+url;
+  return `<a href="${esc(href)}" rel="noopener noreferrer" target="_blank"><small>${kind}</small><span>${esc(title)} ↗</span></a>`;
+}
+
 export function playerDirectory(selected:string,catalog:Lick[]) {
-  const order=[...players].sort((a,b)=>Number(b.name===selected)-Number(a.name===selected));
-  return `<div class="sheet-head"><h2>Player notebook</h2><button data-act="close-modal">Done</button></div>
-    <p class="taste-note">Watch the reference, then try an original study on guitar. Each study explores a technique in a new phrase.</p>
-    ${order.map(p=>`<section class="player-entry"><small>${p.instrument}</small><h3>${p.name}</h3>
-      <p>${p.cue}</p>
-      <a href="https://www.youtube.com/watch?v=${p.video}" rel="noopener noreferrer" target="_blank">▶ &nbsp;${p.clip} ↗</a>
-      ${p.scores.map(id=>catalog.find(l=>l.id===id)).map(l=>l?`<button data-pick-practice="${l.id}">${esc(l.title)} <span>Practice →</span></button>`:'').join('')}
-    </section>`).join('')}`;
+  const p=players.find(p=>p.name===selected);
+  const done='<button data-act="close-modal">Done</button>';
+  if (!p) return `<div class="sheet-head"><h2>Players</h2>${done}</div>
+    <div class="player-list">${players.map(entry=>{
+      let fresh=entry.recent;
+      try { fresh=fresh && !localStorage.getItem('stringwork.read.'+entry.video); } catch { /* private session */ }
+      return `<button data-act="players" data-player="${esc(entry.name)}">
+        <small>${esc(entry.instrument)} · ${entry.scores.length} studies</small>
+        <strong>${esc(entry.name)} ${fresh?'<em>New</em>':''}</strong>
+        <span>${esc(entry.cue)}</span>
+      </button>`;
+    }).join('')}</div>`;
+  try { localStorage.setItem('stringwork.read.'+p.video,'1'); } catch { /* optional */ }
+  return `<div class="sheet-head"><button data-act="players">← Players</button>${done}</div>
+    <section class="player-entry"><small>${esc(p.instrument)}</small><h3>${esc(p.name)}</h3>
+      <p>${esc(p.cue)}</p>
+      <h4>Original guitar studies</h4>
+      ${p.scores.map(id=>catalog.find(l=>l.id===id)).map(l=>l?`<button data-pick-practice="${esc(l.id)}">
+        <div>${esc(l.title)}<small>${esc(l.features.filter(k=>k.startsWith('skill:')).slice(0,2).map(traitName).join(' · '))}</small></div>
+        <span>Practice →</span></button>`:'').join('')}
+      <h4>Listening &amp; sources</h4>
+      ${reference('Watch',[p.video,p.clip])}
+      ${p.lesson?reference('Lesson',p.lesson):''}
+      ${p.notation?reference('Score',p.notation):''}
+    </section>`;
 }
 
 export function styleStory(prefs:AppPreferences,catalog:Lick[]) {

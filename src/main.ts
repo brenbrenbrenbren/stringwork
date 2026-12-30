@@ -871,8 +871,14 @@ function renderDiscover(stage: HTMLElement): void {
     ['speed', 'Speed'],
   ];
 
-  const filters = `<div class="filter-tabs">${tabs.map(([id, label]) =>
-    `<button data-filter="${id}" aria-pressed="${discoverFilter === id}">${label}</button>`).join('')}</div>`;
+  const filters = `<div class="filter-tabs">
+    ${tabs.map(([id,label],i)=>`<button data-filter="${id}" aria-pressed="${discoverFilter===id}">
+      <span class="full-label">${label}</span>${i<2?`<span class="short-label">${i?'Saved':'For You'}</span>`:''}</button>`).join('')}
+    <button data-act="players" class="feed-link">Players</button>
+    <select id="more-filters" aria-label="More Discover filters">
+      <option disabled ${tabs.slice(0,2).some(([id])=>id===discoverFilter)?'selected':''}>More</option>
+      ${tabs.slice(2).map(([id,label])=>`<option value="${id}" ${id===discoverFilter?'selected':''}>${id==='later'?'Later':label}</option>`).join('')}
+    </select></div>`;
   if (discoverFilter === 'repertoire') {
     stage.innerHTML = `<div class="filter-strip">${filters}<div id="all-takes">${takeButton()}</div></div>` + shelfView(shelf);
     return;
@@ -977,6 +983,20 @@ function renderDiscover(stage: HTMLElement): void {
     const next=getDiscoverCards({skip:top.lick.id,weights})[0]?.lick;
     return next?'Next · '+(playerFor(next.id)?.name ?? traitName(describeLick(next).style)):'';
   });
+}
+
+let feedScroll=0;
+function openPlayers(name='') {
+  const modal=$<HTMLDialogElement>('#modal');
+  const back=!!modal.querySelector('.player-entry') && !name;
+  if (modal.querySelector('.player-list')) feedScroll=modal.scrollTop;
+  else if (!back) feedScroll=0;
+  if (!modal.open && engine.isPlaying()) modal.addEventListener('close',()=>startCard(),{once:true});
+  stopAllAudio();
+  refreshPlayButtons();
+  modal.innerHTML=playerDirectory(name,STARTER_REPERTOIRE);
+  if (!modal.open) modal.showModal();
+  modal.scrollTop=back?feedScroll:0;
 }
 
 function openTaste(confirmReset = false): void {
@@ -1958,16 +1978,9 @@ document.addEventListener('click', async (e) => {
       refreshPlayButtons();
       activeSheet?.movePage(act === 'score-prev' ? -1 : 1);
       break;
-    case 'players': {
-      const modal=$<HTMLDialogElement>('#modal');
-      if (!modal.open && engine.isPlaying()) modal.addEventListener('close',()=>startCard(),{once:true});
-      stopAllAudio();
-      refreshPlayButtons();
-      modal.innerHTML=playerDirectory(target.dataset.player??'',STARTER_REPERTOIRE);
-      if (!modal.open) modal.showModal();
-      modal.scrollTop=0;
+    case 'players':
+      openPlayers(target.dataset.player??'');
       break;
-    }
     case 'open-taste':
     case 'cancel-reset':
       openTaste();
@@ -2333,6 +2346,7 @@ document.addEventListener('input', (e) => {
 
 document.addEventListener('change', e => {
   const select = e.target as HTMLSelectElement;
+  if (select.id==='more-filters') resetDiscovery(select.value as DiscoverFilter);
   if (select.id === 'pattern-line') {
     const p = patternInfo(practiceOriginId)!;
     openPattern(p.mode,p.pos,Number(select.value),practiceLick.key.tonic);
@@ -2436,6 +2450,7 @@ document.addEventListener('visibilitychange', () => {
 });
 
 window.addEventListener('hashchange', () => {
+  if (location.hash === '#players') { showDiscovery('for-you'); openPlayers(); }
   if (location.hash === '#patterns') openInPractice(lastPattern);
   if (location.hash === '#practice') {
     if (patternInfo(practiceOriginId)) openInPractice(lastStandard);
@@ -2452,6 +2467,7 @@ window.addEventListener('hashchange', () => {
 if (initialHash === 'patterns') openInPractice(lastPattern);
 else renderShell();
 if (initialHash === 'offline') openSoundModal();
+if (initialHash === 'players') openPlayers();
 void refreshTakeIndex().then(updateTakeControls);
 
 if (prefs.sound.studioEndpoint) void engine.probeStudioBridge();

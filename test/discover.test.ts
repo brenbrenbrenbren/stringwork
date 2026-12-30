@@ -102,3 +102,24 @@ it('separates changes in listening from logged practice and respects taste reset
   prefs.tasteCount=0;
   expect(styleStory(prefs,catalog)).not.toContain('Bryan Sutton');
 });
+
+import { editions } from '../src/core/editions';
+import { chordTones, mod12, pitch } from '../src/core/theory';
+it('keeps each edition playable, attributed and aligned with its backing changes',()=>{
+  expect(new Set(catalog.map(l=>l.id)).size).toBe(catalog.length);
+  for (const p of editions.flat()) {
+    expect(p.studies.length).toBeGreaterThanOrEqual(2);
+    for (const s of p.studies) {
+      const line=catalog.find(l=>l.id===s.id)!;
+      expect(describeLick(line).features).toContain('player:'+p.name);
+      expect(line.bars).toHaveLength(2);
+      for(const n of line.bars.flatMap(b=>b.notes)){
+        expect(n.d).toBeGreaterThan(0);
+        if(n.at%2===0) {
+          const chord=line.chords[Math.floor(n.at/4)][(n.at%4)/2];
+          expect(n.spots.some(spot=>chordTones(chord).includes(mod12(pitch(spot)))),s.title+' '+n.at).toBe(true);
+        }
+      }
+    }
+  }
+});

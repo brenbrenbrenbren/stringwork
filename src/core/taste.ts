@@ -10,6 +10,7 @@ const styleNames = {
 };
 
 const names: Record<string, string> = {
+  'skill:syncopation':'Syncopation', 'skill:alternating-bass':'Alternating bass',
   'skill:crosspicking':'Crosspicking', 'skill:fingerstyle':'Fingerstyle', 'skill:fiddle':'Fiddle phrasing',
   'style:country': 'Flatpicked country',
   'skill:double-stops': 'Double stops', 'skill:slide': 'Slides', 'skill:hammer': 'Hammer-ons',

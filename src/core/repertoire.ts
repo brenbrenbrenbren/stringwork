@@ -1,3 +1,4 @@
+import { editions } from './editions';
 import { readChords } from './theory';
 import type { Bar, Key, Lick, NoteEvent } from './types';
 
@@ -607,3 +608,20 @@ STARTER_REPERTOIRE.push(
     ['voice-leading','double-stops'],[
       [0,1.5,3,6,5,5],[2,1.5,3,7,5,5],[3.5,.5,4,7],[4,1.5,4,5,5,4],[5.5,.5,3,4],[6,1.75,3,6,5,5]]),
 );
+
+// Keep the signature opening card. Surface fresh studies before older ties.
+STARTER_REPERTOIRE.splice(1,0,...editions.flat(1).flatMap(p=>p.studies.map(s=>makeLick({
+  id:s.id,title:s.title,style:s.style,tempo:s.tempo,teaches:s.cue,subtitle:p.cue,
+  touchstone:p.name,length:'short',chords:s.chords??'A D | E A',busy:2,where:'middle',
+  skills:s.skills,features:s.skills.map(k=>'skill:'+k),
+  notes:s.attacks.map(([at,string,f,s2,f2],i)=>{
+    const bass=s.skills.includes('alternating-bass') && string<=2;
+    const short=s.id==='anger-chop' && s2!==undefined;
+    const room=(s.attacks[i+1]?.[0]??7.95)-at;
+    return {at,spots:s2===undefined?[{s:string,f}]:[{s:string,f},{s:s2,f:f2!}],
+      d:Math.min(room,short?.18:bass && s2===undefined?.32:s.style==='open'?1.85:1.25),
+      ring:!short && (s.style==='open'||(s.skills.includes('fingerstyle') && string>=3)),
+      vel:short?.56:bass?.62:at%2===0?.8:[.7,.58,.73,.65][i%4],
+      offsetMs:at%2===0?0:[6,-4,9,3][i%4]};
+  })
+}))));

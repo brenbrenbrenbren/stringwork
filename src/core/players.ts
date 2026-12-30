@@ -1,6 +1,9 @@
 // Listening references only. Each score is an original study, never clip audio.
 // Add one primary influence per score so a vote has an unambiguous destination.
-export const players = [
+import { editions, type Profile } from './editions';
+type Player = Omit<Profile,'studies'|'lesson'|'notation'> & Partial<Pick<Profile,'lesson'|'notation'>> & {scores:string[]; recent?:boolean};
+export const players: Player[] = [
+  ...editions.flatMap((batch,i)=>batch.map(p=>({...p,recent:i===0,scores:p.studies.map(s=>s.id)}))),
   { name:'Bryan Sutton', instrument:'Flatpick', video:'Urfh6ZpjCh0', clip:'Crosspicking lesson',
     cue:'Let the melody stand above the quieter notes between string crossings.',
     scores:['switchback','late-turn','mixolydian-porch-waltz','string-skip-arpeggio-flow','chromatic-speed-connector'] },
