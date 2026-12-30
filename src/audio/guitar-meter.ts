@@ -125,7 +125,7 @@ export class GuitarMeter {
       frame.tones.push({ midi: key, amp: weight });
     }
     frame.tones.sort((a,b) => b.amp - a.amp);
-    frame.tones = frame.tones.slice(0, 4).filter(t => t.amp >= frame.tones[0].amp * .17);
+    frame.tones = frame.tones.slice(0, 4).filter(t => t.amp >= frame.tones[0].amp * .115);
     return frame;
   }
 }
@@ -140,7 +140,7 @@ export function findAttacks(frames: Frame[], floor: number) {
   const tracks = new Map<number, { fresh: boolean; start: number; end: number; peak: number; count: number; relative: number; low: number }>();
   function finish(midi: number) {
     const t = tracks.get(midi)!;
-    if (t.count >= 4 && t.peak > floor && t.relative > .21) {
+    if (t.count >= 4 && t.peak > floor && (t.relative > .21 || (t.count >= 6 && t.relative > .145))) {
       attacks.push({ midi, fresh: t.fresh, time: t.start, strength: t.peak, relative: t.relative, length: t.end - t.start + hop });
     }
     tracks.delete(midi);

@@ -145,6 +145,7 @@ export interface SoundConfig {
 }
 
 export interface AppPreferences {
+  listenLog?: {at:number;clean:boolean;tags:string[]}[];
   homeTonic: number; // persistent global key tonic (default 9 = A)
   acousticDefault: boolean;
   rampStart: number;

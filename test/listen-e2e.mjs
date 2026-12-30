@@ -32,7 +32,17 @@ try {
       const start = window.originalStart ??= OscillatorNode.prototype.start;
       OscillatorNode.prototype.start = function(t){
         const i = count++ % 8;
-        if (i >= 4 && window.mode !== 'silent') {
+        if(window.mode==='check'){
+          const leak=ctx.createGain();
+          leak.gain.value=.1;
+          this.connect(leak).connect(stream);
+          if(i===3) for(let j=0;j<3;j++){
+            const sample=ctx.createBufferSource();
+            sample.buffer=notes[j];
+            sample.connect(stream);
+            sample.start(t+.8+j*.9,0,.6);
+          }
+        } else if (i >= 4 && window.mode !== 'silent') {
           const src=ctx.createBufferSource();
           src.buffer=notes[window.mode==='wrong' && i===5 ? 0 : i-4];
           src.connect(stream);
@@ -66,13 +76,21 @@ try {
     return p.progress[p.customLicks[0].id];
   });
   assert.equal(await page.evaluate(()=>window.calls),0);
-  await tap('listen');
+  await page.evaluate(()=>window.mode='check');
+  await tap('listen-calibrate');
+  await page.waitForFunction(()=>localStorage.getItem('stringwork.mic.v1'));
+  assert.equal((await progress()).totalReps,0);
+  assert.equal(await page.evaluate(()=>stream.stream.getTracks()[0].readyState),'ended');
+  await page.evaluate(()=>window.mode='good');
+  await tap('listen-again');
   await page.waitForSelector('[data-grade=clean]');
+  assert.equal(await page.locator('.tab-pill.heard').count(),4);
   await snap('clean');
   await page.waitForFunction(()=>document.querySelector('.coach')?.innerText.includes('208 bpm'));
   assert.equal((await progress()).totalReps,3);
   await tap('listen-miss');
   const p=await progress();
+  assert.deepEqual(await page.evaluate(()=>JSON.parse(localStorage.getItem('stringwork.prefs.v1')).listenLog.map(r=>r.clean)),[true,true,false]);
   assert.equal(p.totalReps,3);
   assert.equal(p.keys[0].tempoPct,95);
   assert.equal(p.keys[0].cleanAtTarget,false);
@@ -96,6 +114,27 @@ try {
   await page.waitForFunction(()=>stream.stream.getTracks()[0].readyState==='ended');
   await page.reload();
   assert.equal(await page.evaluate(()=>window.calls),0);
+  // Turn the four-note fixture into a saved Discover pick in this isolated profile.
+  await page.evaluate(()=>{
+    const key='stringwork.prefs.v1',p=JSON.parse(localStorage.getItem(key));
+    const line=p.customLicks[0];
+    p.homeTonic=line.key.tonic;
+    p.swipes=[{id:line.id,at:Date.now(),verdict:'like',features:[],listenedSec:1}];
+    localStorage.setItem(key,JSON.stringify(p));
+  });
+  await page.goto(url+'#repertoire');
+  await page.reload();
+  await page.locator('.from-like').first().tap();
+  await tap('listen');
+  await page.waitForSelector('[data-grade=clean]');
+  await page.waitForSelector('[data-act=save-blend]',{timeout:24000});
+  assert.equal(await page.evaluate(()=>window.calls),1);
+  assert.equal((await progress()).totalReps,7);
+  await tap('listen-stop');
+  await page.locator('[data-nav=discover]').tap();
+  await tap('open-taste');
+  await page.waitForSelector('.listen-story');
+  await snap('story');
   assert.deepEqual(errors,[]);
   console.log('Listen passed. Opt-in, private nylon input, tempo, correction, mastery, lock, wrong note, silence, navigation and reload.');
 } catch(e) {

@@ -1,6 +1,6 @@
 import { patternFor } from './patterns';
 import {
-  OPEN,
+  OPEN, noteName, parseNote,
   chordTones,
   guessKey,
   mod12,
@@ -600,6 +600,11 @@ export function transposeLickToTonic(lick: Lick, targetTonic: number): Lick {
   return {
     ...lick,
     title,
+    teaches: lick.id.startsWith('blend-') ? lick.teaches : lick.teaches
+      .replace(/\bopen[- ](?=[A-G](?:\b|#))/g,'')
+      .replace(/\b([A-G][#♯b♭]?)(?:-natural)?(?=(?:m|maj|add|sus|dim)?\d*(?![\w#♯♭]))/g,
+        (token,root,index,text)=>root==='A' && (index===0 || /[.!?] $/.test(text.slice(0,index))) ? token :
+          noteName(parseNote(root)!+by,newKey)),
     key: newKey,
     chords: newChords,
     bars: lick.bars.map(transposeBar),

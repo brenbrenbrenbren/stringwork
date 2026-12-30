@@ -61,6 +61,8 @@ import { esc } from './ui/html';
 import { mountOffline } from './ui/offline';
 import { shelfView } from './ui/shelf';
 import { latestTake, openTakes, recordPanel, refreshTakeIndex, takeButton } from './ui/takes';
+import { profile, summary } from './audio/calibration';
+import { listenStory, logListen } from './ui/listen-history';
 import { Listener } from './audio/listen';
 import { targets, type Verdict } from './audio/judge';
 import { TabSheet } from './ui/tab';
@@ -954,7 +956,7 @@ function renderDiscover(stage: HTMLElement): void {
           </div>
           <button data-act="open-card-practice">Practice ↗</button>
         </header>
-        <p class="card-description">${esc(top.lick.teaches)}</p>
+        <p class="card-description">${esc(cardLick.teaches)}</p>
         <div class="tab-scroll" id="discover-tab"></div>
         <div class="card-caption">
           <div id="listen-hint" data-hint="${esc(hint)}">${esc(waitingForTap ? 'Tap the card to start the sound' : hint)}</div>
@@ -1037,6 +1039,7 @@ function openTaste(confirmReset = false): void {
       <button data-act="close-modal">Done</button>
     </div>
     <button class="ghost" data-act="sync-choices">Sync picks between devices →</button>
+    ${listenStory(prefs)}
     ${styleStory(prefs,[...prefs.customLicks,...STARTER_REPERTOIRE,...PATTERNS])}
     <p class="taste-note">${count ? count + (count === 1 ? ' rating' : ' ratings') + ' on this device' : 'No ratings yet'} · Love counts twice. Quick skips count less. Later keeps a line unrated.</p>
     ${count ? `<table class="taste-table">
@@ -1112,7 +1115,7 @@ type Attempt = {
   verdict: Verdict;
   grade: Verdict['grade'];
 };
-let coach: { mic?: Listener; streak: number; last?: Attempt; message?: string } | undefined;
+let coach: { checking?:boolean; completed?:number; mic?: Listener; streak: number; last?: Attempt; message?: string } | undefined;
 
 function closeListening() {
   coach?.mic?.stop();
@@ -1135,6 +1138,7 @@ function applyResult(rep: Attempt, clean: boolean) {
   const result = recordPracticeRep(rep.before, practiceShift(), clean, rep.speed, { at: rep.at, nextPct });
   if (!melodyActive(practiceLick)) {
     prefs.progress[practiceOriginId] = result.next;
+    logListen(prefs,practiceLick,rep.at,clean);
     persist();
   }
   practiceSpeedPct = nextPct;
@@ -1153,23 +1157,46 @@ function overrideGrade(clean: boolean) {
   renderMain();
 }
 
-function beginListening() {
+function beginListening(checking=false) {
   if (recorder.recordingState() !== 'idle') return toast('Finish recording before listening.');
   if (!targets(makePlan()).length) return toast('Select a bar with notes first.');
   const previous = coach;
   ramp = autoNext = earFirst = false;
   stopAllAudio();
   selectedBar = selectedNote = null;
-  coach = previous ?? { streak: 0 };
+  coach = checking ? {checking,streak:0} : previous ?? { streak: 0 };
   coach.message = '';
   const session = coach;
   const mic = new Listener({
-    phrase: makePlan,
+    check: checking ? message=>{
+      if(coach!==session) return;
+      session.mic=undefined;
+      session.checking=false;
+      session.message=message;
+      renderMain();
+    } : undefined,
+    pause:()=>sessionMix && session.completed===3 ? 3200 : 850,
+    phrase: ()=>{
+      if(sessionMix && reviewQueue && session.completed===3){
+        const next=reviewQueue[reviewQueue.findIndex(l=>l.id===practiceOriginId)+1];
+        if(next){
+          practiceSource=structuredClone(next);
+          practiceBaseKey=next.key;
+          practiceOriginId=next.id;
+          practiceLick=transposeLickToTonic(structuredClone(next),prefs.homeTonic);
+          practiceSpeedPct=savedSpeed(next,prefs.homeTonic);
+          session.completed=session.streak=0;
+          session.last=undefined;
+          renderMain();
+        }
+      }
+      return makePlan();
+    },
     tick(beat, count, bar) {
       activeSheet?.movePlayhead(beat);
       const status = document.getElementById('mic-beat');
       if (!status) return;
-      const text = count ? (bar ? 'Play · Bar ' + bar : 'Count in') + ' · ' + count : 'Listen';
+      const text = checking ? (bar?'Play G · B · high E':'Quiet · listen for four clicks') : count ? (bar ? 'Play · Bar ' + bar : 'Count in') + ' · ' + count : 'Listen';
       if (status.textContent !== text) status.textContent = text;
     },
     result(verdict) {
@@ -1180,13 +1207,25 @@ function beginListening() {
       };
       session.last = rep;
       if (verdict.grade === 'unclear') session.mic = undefined;
-      else applyResult(rep, verdict.grade === 'clean');
+      else {
+        applyResult(rep, verdict.grade === 'clean');
+        if(sessionMix && !loopBars && !melodyActive(practiceLick)){
+          session.completed=(session.completed??0)+1;
+          if(session.completed===3 && practiceOriginId===reviewQueue?.at(-1)?.id){
+            session.mic?.stop();
+            session.mic=undefined;
+            session.completed=0;
+            session.message='Session complete.';
+          }
+        }
+      }
       renderMain();
       $('.coach').scrollIntoView({ block: 'nearest' });
     },
     problem(message) {
       if (coach !== session) return;
       session.mic = undefined;
+      session.checking=false;
       session.message = message;
       renderMain();
     },
@@ -1214,13 +1253,19 @@ function listeningPanel() {
       <span>${tempo}</span>
       <button data-act="listen-lock" aria-pressed="${locked}">${locked ? 'Locked' : 'Lock tempo'}</button>
     </div>
+    ${coach!.checking ? '<p>Stay quiet for four clicks. Then pick the open G, B and high E strings about a second apart.</p>' : ''}
     ${message ? `<p role="alert">${esc(message)}</p>` : ''}
     ${last ? `<div class="listen-line" role="status" data-grade="${last.grade}">
       <div><b>${label}</b> ${detail}</div>
       ${last.grade !== 'miss' ? '<button data-act="listen-miss">Mark Miss</button>' : ''}
       ${last.grade !== 'clean' ? '<button data-act="listen-clean">Mark Clean</button>' : ''}
-    </div>` : mic ? '<p>Play after one bar of clicks. Audio stays here and isn’t saved.</p>' : ''}
+    </div>` : mic && !coach!.checking ? '<p>Play after one bar of clicks. Audio stays here and isn’t saved.</p>' : ''}
     ${melodyActive(practiceLick) ? '<p>Melody only · Add harmony to count toward mastery.</p>' : ''}
+    ${!coach!.checking ? `<div class="listen-line">
+      ${sessionMix?'<button data-act="next-piece">'+(reviewQueue?.at(-1)?.id===practiceOriginId?'Finish':'Next →')+'</button>':''}
+      <button class="calibrate" data-act="listen-calibrate">${profile()?'Recalibrate':'Calibrate mic'}</button>
+      ${sessionMix && coach!.completed ? '<span>'+(coach!.completed===3?'Next line shortly':coach!.completed+' / 3 reps')+'</span>':''}
+    </div>`:''}
     ${!mic ? '<button data-act="listen-done">Done</button>' : ''}
   </section>`;
 }
@@ -1339,6 +1384,7 @@ function renderPractice(stage: HTMLElement): void {
         <svg aria-hidden="true" width="21" height="21" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 10v4m4-9v14m5-17v20m5-15v10m4-7v4"/></svg>Listen</button>
       ${grades}${nextButton}
     </div>
+    ${!profile() ? '<div class="mic-check"><button data-act="listen-calibrate">Calibrate mic</button> · Three open strings, once per device</div>' : ''}
     ${contextHtml}
     <div id="take-panel" hidden></div>
     <section class="practice-deck">
@@ -1359,6 +1405,7 @@ function renderPractice(stage: HTMLElement): void {
         <button class="tools-toggle" data-act="tools" aria-expanded="${toolsOpen}">${icon('taste')} Options</button>
       </div>
       <div class="tools" ${toolsOpen ? '' : 'hidden'}>
+        ${profile()?`<div class="mic-check"><button data-act="listen-calibrate">Recalibrate</button> · ${summary(profile()!)}</div>`:''}
         <div class="seg" role="group" aria-label="Playback mix">
           <button data-mode="both" aria-pressed="${mix === 'both'}">Line + Chords</button>
           <button data-mode="turns" aria-pressed="${mix === 'turns'}">Take Turns</button>
@@ -1406,6 +1453,7 @@ function renderPractice(stage: HTMLElement): void {
     selectedNote,
     loop: loopBars,
     interactive: !coach,
+    heard: coach?.last && coach.last.grade===coach.last.verdict.grade && coach.last.grade!=='unclear' ? makePlan().loop as [number,number] : undefined,
     marks: coach?.last?.grade === 'miss' && coach.last.verdict.grade === 'miss' ? coach.last.verdict.marks : [],
   });
 }
@@ -1952,6 +2000,9 @@ document.addEventListener('click', async (e) => {
       target.setAttribute('aria-expanded', String(toolsOpen));
       $('.tools').hidden = !toolsOpen;
       if (toolsOpen) $('.tools').scrollIntoView({ block: 'nearest' });
+      break;
+    case 'listen-calibrate':
+      beginListening(true);
       break;
     case 'listen':
     case 'listen-again':

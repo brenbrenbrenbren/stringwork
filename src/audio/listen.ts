@@ -1,3 +1,4 @@
+import { calibrate, profile, saveCheck } from './calibration';
 import { clickMetronome, getAudioContext, resumeAudio, stopPlayback } from './engine';
 import { GuitarMeter, type Frame } from './guitar-meter';
 import { judgeRep, type Phrase, type Verdict } from './judge';
@@ -47,6 +48,8 @@ async function prepareMic(c: AudioContext) {
 }
 
 interface Handlers {
+  pause?:()=>number;
+  check?: (message:string) => void;
   phrase: () => Phrase;
   tick: (beat: number | null, count: number, bar: number) => void;
   result: (verdict: Verdict) => void;
@@ -115,7 +118,7 @@ export class Listener {
   }
 
   private listen(ctx: AudioContext, node: AudioWorkletNode) {
-    const plan = this.events.phrase();
+    const plan = this.events.check ? {notes:[],tempo:60/.65,beats:4,loop:[0,5] as [number,number]} : this.events.phrase();
     const beat = 60 / plan.tempo;
     const first = ctx.currentTime + .22;
     const start = first + plan.beats * beat;
@@ -138,7 +141,7 @@ export class Listener {
         return;
       }
       const now = ctx.currentTime;
-      while (click < end - .001 && click <= now + .3) {
+      while (click < (this.events.check ? start : end) - .001 && click <= now + .3) {
         if (now - click > .035) {
           this.problem('The click was interrupted. Try again.');
           return;
@@ -157,11 +160,18 @@ export class Listener {
       node.port.onmessage = null;
       const latency = (this.stream?.getAudioTracks()[0]?.getSettings() as { latency?: number })?.latency;
       const delay = Math.min(.28, (ctx.outputLatency || 0) + (latency ?? .04));
-      const result = judgeRep(plan, frames, start, delay);
+      if (this.events.check) {
+        const measured=calibrate(frames,start);
+        this.stop();
+        this.events.check(typeof measured==='string'?measured:saveCheck(measured));
+        return;
+      }
+      const saved=profile();
+      const result = judgeRep(plan, frames, start, saved?.delay ?? delay, saved?.level);
       if (result.grade === 'unclear') {
         this.stop();
       } else {
-        this.next = window.setTimeout(() => this.listen(ctx, node), 850);
+        this.next = window.setTimeout(() => this.listen(ctx, node), this.events.pause?.() ?? 850);
       }
       this.events.result(result);
     };

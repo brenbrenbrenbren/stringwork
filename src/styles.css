@@ -1722,3 +1722,9 @@ kbd {
   .score .review-nav:has([data-act=save-blend]) button { font-size:13px; padding:0; }
 }
 .score:has([data-act=save-blend]) .practice-sub { display:block; }
+.tab-pill.heard { fill:#84dbcc; }
+.tab-fret.heard { fill:#10171e; }
+.listen-story { margin:18px 0; }
+.listen-story p, .mic-check { font-size:14px; color:var(--ink-soft); }
+.listen-story .taste-table th { white-space:normal; overflow-wrap:anywhere; }
+.score .mic-check button, .coach .calibrate { color:var(--amber); min-height:44px; }

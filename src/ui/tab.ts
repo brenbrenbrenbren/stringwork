@@ -21,6 +21,7 @@ export interface TabRenderState {
   interactive?: boolean;
   compact?: boolean;
   marks?: Mark[];
+  heard?: [number,number];
 }
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -298,6 +299,7 @@ export class TabSheet {
         note.spots.forEach((spot, spotIdx) => {
           const y = this.stringY(barIdx, spot.s);
           const issue = s.marks?.find(m => m.at === note.at && m.midi === pitch(spot));
+          const heard=s.heard && note.at>=s.heard[0] && note.at<s.heard[1];
           const padW = spot.f >= 10 ? 22 : 15;
 
           if (note.how) {
@@ -332,7 +334,7 @@ export class TabSheet {
 
           nodes.push(
             svgEl('rect', {
-              class: issue ? 'tab-pill issue ' + issue.kind : chosen ? 'tab-pill active' : 'tab-pill',
+              class: issue ? 'tab-pill issue ' + issue.kind : heard ? 'tab-pill heard' : chosen ? 'tab-pill active' : 'tab-pill',
               x: x - padW / 2 - (chosen ? 3 : 1),
               y: y - (chosen ? 10 : 8),
               width: padW + (chosen ? 6 : 2),
@@ -342,7 +344,7 @@ export class TabSheet {
             svgEl(
               'text',
               {
-                class: issue ? 'tab-fret issue' : chosen ? 'tab-fret active' : note.ring ? 'tab-fret ring' : 'tab-fret',
+                class: issue ? 'tab-fret issue' : heard ? 'tab-fret heard' : chosen ? 'tab-fret active' : note.ring ? 'tab-fret ring' : 'tab-fret',
                 x,
                 y: y + 5.5,
                 'text-anchor': 'middle',
