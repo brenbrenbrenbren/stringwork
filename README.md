@@ -4,6 +4,8 @@ An iPad-first guitar practice app. Pieces store timed notes and fingerings. Chan
 
 ## Play
 
+[Open Patterns](https://brenbrenbrenbren.github.io/stringwork/#patterns). Choose a scale and a fret range. The diagram reads like tab, with the thinnest string on top. R marks the root, peach labels mark the characteristic note and filled dots show the current phrase. Try the two lines, then follow the connecting stroke on the slide into the neighboring position. Play, Listen, looping, and recording work as in Practice. **+ Save** adds the line to Repertoire and Due today. The 54 lines are included in the offline app.
+
 [Play Late Turn with Connected nylon](https://brenbrenbrenbren.github.io/stringwork/#connected). Tap **Play** for the four-bar line at 104 bpm, without backing. Listen for the slide into bar two. To learn it slowly, tap **Options → Start slow** before you play.
 
 [Open Discover](https://brenbrenbrenbren.github.io/stringwork/#discover). One lick fills the screen. If the first one is silent, tap the card once. The next lick starts automatically after each swipe. The tab follows the music. Tap a page arrow to stop and study a longer line.

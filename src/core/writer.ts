@@ -1,3 +1,4 @@
+import { patternFor } from './patterns';
 import {
   OPEN,
   chordTones,
@@ -553,6 +554,8 @@ function refretNote(n: NoteEvent, semitones: number, maxFret: number): NoteEvent
 export function transposeLickToTonic(lick: Lick, targetTonic: number): Lick {
   const by = shortestShift(lick.key.tonic, targetTonic);
   if (by === 0) return lick;
+  const pattern = patternFor(lick.id, targetTonic);
+  if (pattern) return pattern;
   const maxFret = lick.wish.acoustic ? ACOUSTIC_MAX_FRET : ELECTRIC_MAX_FRET;
   const newKey = transposeKey(lick.key, by);
   const newChords = lick.chords.map((b) => b.map((c) => transposeChord(c, by)));

@@ -1570,3 +1570,42 @@ kbd {
 .shelf-actions button { border-bottom:1px solid var(--hairline-strong); }
 .shelf-actions .open-practice { border-color:var(--amber); }
 .sheet, .voice-option, .offline, .take-pair, .take-library article, .write-panel { border-radius:6px; }
+
+/* Patterns shares the score and transport with Practice. */
+.patterns {
+  display:grid; grid-template-columns: minmax(300px, .86fr) 1.14fr;
+  gap: clamp(20px,5vw,70px); align-items:center;
+  padding-bottom: 16px; margin-bottom: 16px; border-bottom:1px solid var(--hairline-strong);
+}
+.pattern-row { display:flex; justify-content:space-between; align-items:center; gap:4px; }
+.pattern-row label, .pattern-row select { font:500 clamp(22px,3vw,30px) var(--font-serif); }
+.pattern-row select { min-height:44px; border:none; color:inherit; background:var(--bg); padding:0; }
+.pattern-row button { min-height:44px; min-width:48px; color:var(--ink-soft); font-size:15px; }
+.pattern-row button[aria-pressed=true] { color:var(--ink); box-shadow:inset 0 -2px var(--amber); }
+.pattern-row button[data-act=pattern-save] { color:var(--amber); }
+.patterns strong { color:#ffd5ac; }
+.pattern-copy p { margin:10px 0 4px; color:var(--ink-soft); }
+.patterns figure { margin:0 auto; width:100%; max-width:530px; }
+.patterns svg { display:block; width:100%; }
+.patterns text { fill:var(--ink-soft); font:500 12px var(--font-mono); text-anchor:middle; dominant-baseline:central; }
+.patterns figcaption { text-align:center; font-size:13px; color:var(--ink-soft); }
+.patterns + .practice-header .practice-sub { display:none; }
+.patterns + .practice-header .practice-title-wrap { flex:1 1 auto; }
+.patterns + .practice-header .practice-title { font-size:26px; }
+@media(max-width:900px) {
+  .brand .nav-pills button { padding-inline:0; }
+  .brand .nav-pills { gap:12px; }
+}
+@media(max-width:700px) {
+  .patterns { grid-template-columns:1fr; gap:8px; margin-bottom:4px; padding-bottom:6px; }
+  .pattern-copy p { font-size:14px; margin:4px 0 0; }
+  .patterns figure { max-width:365px; }
+  .patterns ~ .tab-box #practice-tab { max-height:clamp(168px,100dvh - 618px,40dvh); }
+  .patterns + .practice-header .practice-title { font-size:22px; }
+  .pattern-row button { font-size:14px; }
+  .patterns + .practice-header { gap:0 4px; }
+}
+@media(max-width:425px), (max-height:510px) and (orientation:landscape) {
+  .brand .wordmark { display:none; }
+  .brand .nav-pills { justify-content:space-between; width:100%; }
+}

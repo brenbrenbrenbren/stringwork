@@ -6,6 +6,8 @@ import '@fontsource/jetbrains-mono/600.css';
 import '@fontsource/newsreader/400.css';
 import '@fontsource/newsreader/500.css';
 import './styles.css';
+import { PATTERNS, patternId, patternInfo } from './core/patterns';
+import { patternPanel } from './ui/patterns';
 
 import { hasHarmony, melodyBars, practicePass, type PracticeRun } from './core/practice';
 import * as engine from './audio/engine';
@@ -163,7 +165,8 @@ function toast(msg: string): void {
 }
 
 function allCatalog(): Lick[] {
-  return [...prefs.customLicks, ...STARTER_REPERTOIRE];
+  return [...prefs.customLicks, ...STARTER_REPERTOIRE,
+    ...PATTERNS.filter(l=>prefs.progress[l.id]?.shelf==='repertoire')];
 }
 
 function reviews() {
@@ -314,6 +317,11 @@ function fitsViolin(lick: Lick): boolean {
 }
 
 function practiceList(): Lick[] {
+  const info = patternInfo(practiceOriginId);
+  if (info) return PATTERNS.filter(l => {
+    const other = patternInfo(l.id)!;
+    return other.mode === info.mode && other.pos === info.pos;
+  });
   const verdicts = new Map(prefs.swipes.map(s => [s.id, s.verdict]));
   const catalog = allCatalog().filter(l => {
     if (l.id === practiceOriginId) return true;
@@ -749,11 +757,23 @@ function savedSpeed(lick: Lick, tonic: number): number {
   return prefs.progress[lick.id]?.keys.find(k => k.shift === shift)?.tempoPct ?? 75;
 }
 
+let lastStandard = practiceSource;
+let lastPattern = PATTERNS[0];
+function openPattern(mode: number, pos: number, line: number, tonic = prefs.homeTonic) {
+  const lick = PATTERNS.find(l=>l.id===patternId(mode,pos,line));
+  if (lick) openInPractice(lick,{tonic});
+}
+
 function openInPractice(lick: Lick, opts: { ear?: boolean; tonic?: number; reviews?: Lick[] } = {}): void {
   stopAllAudio();
   if (reviewQueue && !opts.reviews) leaveSet();
   reviewQueue = opts.reviews;
   undoSwipe = undefined;
+  if (patternInfo(lick.id)) {
+    lastPattern = lick;
+    if (practiceMode === 'chords') practiceMode = 'both';
+  }
+  else lastStandard = lick;
   practiceOriginId = lick.id;
   practiceBaseKey = lick.key;
   practiceSource = structuredClone(lick);
@@ -793,6 +813,7 @@ function renderShell(): void {
         <nav class="nav-pills" aria-label="Primary">
           <button data-nav="discover" ${view === 'discover' ? 'aria-current="page"' : ''}>Discover</button>
           <button data-nav="practice" ${view === 'practice' ? 'aria-current="page"' : ''}>Practice</button>
+          <button data-act="patterns">Patterns</button>
           <button data-nav="write" ${view === 'write' ? 'aria-current="page"' : ''}>Write</button>
         </nav>
       </div>
@@ -819,6 +840,11 @@ function renderMain(): void {
   refreshSoundLabel();
   const stage = $('#stage');
   $('#app').classList.toggle('discovering', view === 'discover' && discoverFilter !== 'repertoire');
+  const onPattern = view==='practice' && !!patternInfo(practiceOriginId);
+  for (const [selector,active] of [['[data-act="patterns"]',onPattern],['[data-nav="practice"]',view==='practice' && !onPattern]] as const) {
+    if (active) $(selector).setAttribute('aria-current','page');
+    else $(selector).removeAttribute('aria-current');
+  }
   stage.classList.toggle('score', view === 'practice');
   if (view === 'discover') renderDiscover(stage);
   else if (view === 'practice') renderPractice(stage);
@@ -1224,6 +1250,7 @@ function renderPractice(stage: HTMLElement): void {
       <button class="ghost" data-act="repertoire">${icon('prev')} Repertoire</button>
       ${reviewQueue ? `<span aria-live="polite">Due today · ${position} of ${list.length}</span>` : ''}
     </div>` : ''}
+    ${patternInfo(practiceOriginId) && !coach ? patternPanel(practiceLick,saved,earFirst) : ''}
     <div class="practice-header">
       <div class="practice-title-wrap">
         <h1 class="practice-title">${esc(practiceLick.title)}</h1>
@@ -1678,6 +1705,10 @@ document.addEventListener('click', async (e) => {
     stopAllAudio();
     leaveSet();
     undoSwipe = undefined;
+    if (target.dataset.nav === 'practice' && patternInfo(practiceOriginId)) {
+      openInPractice(lastStandard);
+      return;
+    }
     view = target.dataset.nav as View;
     if (view === 'discover') {
       cardHeardSec = 0;
@@ -1713,7 +1744,7 @@ document.addEventListener('click', async (e) => {
 
   if (target.dataset.pickPractice) {
     autoNext = false;
-    const found = allCatalog().find((l) => l.id === target.dataset.pickPractice);
+    const found = [...allCatalog(), ...PATTERNS].find(l => l.id === target.dataset.pickPractice);
     ($<HTMLDialogElement>('#modal')).close();
     if (found) openInPractice(found);
     return;
@@ -1843,6 +1874,24 @@ document.addEventListener('click', async (e) => {
   if (!act) return;
 
   switch (act) {
+    case 'patterns':
+      leaveSet();
+      openInPractice(lastPattern);
+      break;
+    case 'pattern-pos':
+    case 'pattern-line': {
+      const p = patternInfo(practiceOriginId)!;
+      const i = Number(target.dataset.index);
+      openPattern(p.mode, act==='pattern-pos'?i:p.pos, act==='pattern-line'?i:p.line, practiceLick.key.tonic);
+      break;
+    }
+    case 'pattern-save': {
+      const prev = prefs.progress[practiceOriginId] ?? createProgress(practiceOriginId,'practice');
+      prefs.progress[practiceOriginId] = {...prev,shelf:'repertoire',dueAt:Date.now(),updatedAt:Date.now()};
+      persist();
+      renderMain();
+      break;
+    }
     case 'tools':
       toolsOpen = !toolsOpen;
       target.setAttribute('aria-expanded', String(toolsOpen));
@@ -2262,12 +2311,18 @@ document.addEventListener('input', (e) => {
 });
 
 document.addEventListener('change', e => {
+  const select = e.target as HTMLSelectElement;
+  if (select.id === 'pattern-mode') {
+    const p = patternInfo(practiceOriginId)!;
+    openPattern(Number(select.value), p.pos, p.line, practiceLick.key.tonic);
+  }
   if ((e.target as HTMLInputElement).id === 'backing-vol') refreshAudio();
 });
 
 // Keyboard & Bluetooth Footswitch (AirTurn / PageFlip / Donner) bindings
 document.addEventListener('keydown', (e) => {
   const tag = (document.activeElement ?? document.body).tagName;
+  if (tag === 'SELECT') return;
   if (tag === 'INPUT' || tag === 'TEXTAREA') {
     if (e.key === 'Enter' && (document.activeElement as HTMLElement).id === 'plain-prompt') {
       e.preventDefault();
@@ -2356,7 +2411,11 @@ document.addEventListener('visibilitychange', () => {
 });
 
 window.addEventListener('hashchange', () => {
-  if (location.hash === '#practice') { stopAllAudio(); view = 'practice'; renderShell(); }
+  if (location.hash === '#patterns') openInPractice(lastPattern);
+  if (location.hash === '#practice') {
+    if (patternInfo(practiceOriginId)) openInPractice(lastStandard);
+    else { stopAllAudio(); view = 'practice'; renderShell(); }
+  }
   if (location.hash === '#repertoire') showDiscovery('repertoire');
   if (location.hash === '#discover') showDiscovery('for-you');
   if (location.hash === '#offline') {
@@ -2365,7 +2424,8 @@ window.addEventListener('hashchange', () => {
   }
 });
 
-renderShell();
+if (initialHash === 'patterns') openInPractice(lastPattern);
+else renderShell();
 if (initialHash === 'offline') openSoundModal();
 void refreshTakeIndex().then(updateTakeControls);
 
