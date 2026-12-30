@@ -20,6 +20,17 @@ const click = (k,v) => page.locator('[data-'+k+'="'+v+'"]').first().click();
 const act = v => click('act',v);
 const vote = v => click('swipe',v);
 const filter = v=>click('filter',v);
+const checkHome = async () => {
+  // The saved setting and aria label can both be right while the visible
+  // roller still shows the first cells on a cold WebKit load.
+  await page.waitForFunction(() => {
+    const reel = document.querySelector('#key-reel');
+    if (!reel || reel.getAttribute('aria-valuetext') !== 'A') return false;
+    const box = reel.getBoundingClientRect();
+    const center = document.elementFromPoint(box.x + box.width/2, box.y + box.height/2);
+    return center?.matches('#key-reel span.on') && center.innerText === 'A';
+  });
+};
 const swipe = async (dx, dy = 0) => {
   const id = await page.locator('#swipe-card').getAttribute('data-id');
   const box = await page.locator('#discover-tab').boundingBox();
@@ -46,7 +57,14 @@ await page.addInitScript(()=>{
   };
 });
 try {
+  if (process.env.STRINGWORK_URL) {
+    await page.route('**/*.css', async route => {
+      await new Promise(resolve => setTimeout(resolve, 400));
+      await route.continue();
+    }, { times: 1 });
+  }
   await page.goto(url);
+  await checkHome();
   assert.equal(await title(),'Late Turn');
   assert.equal(await page.locator('.sound-btn').innerText(), 'Connected nylon');
   await snapshot('feed');
@@ -143,6 +161,7 @@ try {
   for(const [width,height] of [[744,1133],[390,844],[360,780],[375,667],[844,390],[390,844]]) {
     await page.setViewportSize({width,height});
     await page.waitForTimeout(250);
+    await checkHome();
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth && document.documentElement.scrollHeight <= innerHeight));
     assert.equal(await page.locator('#swipe-card').count(), 1);
     for (const sel of ['[data-act="undo-swipe"]','[data-swipe=like]','[data-swipe=favourite]','[data-swipe=pass]','[data-swipe=later]']) {

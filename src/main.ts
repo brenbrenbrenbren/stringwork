@@ -479,6 +479,12 @@ function setHomeTonic(newTonic: number): void {
 
 let rollerTimer = 0;
 let rollerDragging = false;
+// WebKit can run the module before the external stylesheet has sized the
+// reel. Recenter on the saved key after layout, including device rotation.
+const rollerLayout = new ResizeObserver(() => {
+  clearTimeout(rollerTimer);
+  syncRollerVisual();
+});
 
 function buildRoller(): string {
   const names = Array.from({ length: 12 }, (_, i) => keyName({ tonic: i, minor: false }));
@@ -506,6 +512,8 @@ function wireRoller(): void {
   clearTimeout(rollerTimer);
   const FACE = 48;
   syncRollerVisual();
+  rollerLayout.disconnect();
+  rollerLayout.observe(reel);
 
   reel.addEventListener('scroll', () => {
     const mid = Math.round((reel.scrollLeft + reel.clientWidth / 2) / FACE - 0.5);
