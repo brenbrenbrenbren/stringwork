@@ -3,7 +3,8 @@ Stringwork · Third-party notices
 Instrument recordings · CC0 1.0 Universal
 Meta Nylon Guitar, Meta Open Sound
 https://github.com/facebookincubator/Meta-open-sound
-Green guitar, Karoryfer Samples
+Black and Green Guitars, Karoryfer Lecolds · recorded by Brian Wood
+Playing noises use six trimmed and filtered attack and release excerpts (CC0).
 https://github.com/sfzinstruments/karoryfer.black-and-green-guitars
 See the LICENSE files in audio/picked, audio/fingerstyle and audio/electric.
 
