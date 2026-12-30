@@ -7,6 +7,12 @@ Green guitar, Karoryfer Samples
 https://github.com/sfzinstruments/karoryfer.black-and-green-guitars
 See the LICENSE files in audio/picked, audio/fingerstyle and audio/electric.
 
+Connected nylon room · Genesis 6 Studio Live Room, OpenAIR (www.openairlib.net)
+https://www.openair.hosted.york.ac.uk/?page_id=483
+Creative Commons Attribution 4.0 International · https://creativecommons.org/licenses/by/4.0/
+Adapted for Stringwork by resampling, decoding to stereo, filtering, trimming
+the direct sound and tail, and adding two quiet reflections.
+
 @fontsource/dm-sans
 
 Copyright 2014 The DM Sans Project Authors (https://github.com/googlefonts/dm-fonts) DMSans-Italic[opsz,wght].ttf: Copyright 2014 The DM Sans Project Authors (https://github.com/googlefonts/dm-fonts)
