@@ -3,7 +3,7 @@
   "short_name": "Stringwork",
   "start_url": "./",
   "display": "standalone",
-  "background_color": "#0f0e0c",
-  "theme_color": "#0f0e0c",
+  "background_color": "#10171e",
+  "theme_color": "#10171e",
   "description": "Personal acoustic guitar and fiddle-on-guitar practice studio."
 }
