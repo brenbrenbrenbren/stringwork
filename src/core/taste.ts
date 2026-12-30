@@ -1,3 +1,4 @@
+import { afterDays, certifiedKeys } from './reviews';
 import { MASTERY_SHIFTS, pitch } from './theory';
 import type { KeyMastery, Lick, LickProgress, SwipeRecord, SwipeVerdict } from './types';
 
@@ -225,9 +226,8 @@ export function recordPracticeRep(
   next.updatedAt = now;
 
   // Spaced repetition interval grows once keys are certified
-  const certifiedCount = next.keys.slice(0, 3).filter((k) => k.cleanAtTarget).length;
-  const days = certifiedCount === 3 ? 7 : certifiedCount === 2 ? 3 : certifiedCount === 1 ? 2 : 1;
-  next.dueAt = now + days * 86_400_000;
+  const days = [1, 2, 3, 7][certifiedKeys(next)];
+  next.dueAt = afterDays(now, days);
 
   return {
     next,
@@ -240,5 +240,5 @@ export function recordPracticeRep(
 
 export function isFullyMastered(progress: LickProgress | undefined): boolean {
   if (!progress) return false;
-  return progress.keys.slice(0, 3).every((k) => k.cleanAtTarget);
+  return certifiedKeys(progress) === MASTERY_SHIFTS.length;
 }

@@ -6,7 +6,7 @@ An iPad-first guitar practice app. Pieces store timed notes and fingerings. Chan
 
 [Play Late Turn with Connected nylon](https://brenbrenbrenbren.github.io/stringwork/#connected). Tap **Play** for the four-bar line at 104 bpm, without backing. Listen for the slide into bar two. To learn it slowly, tap **Start slow** before you play.
 
-[Open Discover](https://brenbrenbrenbren.github.io/stringwork/). One lick fills the screen. If the first one is silent, tap the card once. The next lick starts automatically after each swipe. The tab follows the music. Tap a page arrow to stop and study a longer line.
+[Open Discover](https://brenbrenbrenbren.github.io/stringwork/#discover). One lick fills the screen. If the first one is silent, tap the card once. The next lick starts automatically after each swipe. The tab follows the music. Tap a page arrow to stop and study a longer line.
 
 - Swipe **right** to add a lick to Repertoire, **left** to skip it or **up** to love it. Love pins it in Repertoire and counts twice as much as Like.
 - The buttons along the bottom do the same things. **Undo** brings the last lick back and reverses its effect on your taste and saved lines. **Later** sets a lick aside without rating it.
@@ -18,6 +18,14 @@ An iPad-first guitar practice app. Pieces store timed notes and fingerings. Chan
 - **Optional local Wi-Fi copy** — On the Mac, double-click `Start on iPad.command` and scan the QR code on the same trusted Wi-Fi. Leave the Terminal window open for page reloads. Control-C stops sharing. The launcher serves just the built player on port 4176. Anyone who can reach that port can load the player.
 - **Optional Bovo violin** — After [Mac plugin setup](docs/SOUND_RESEARCH.md), double-click `Start Bovo.command`. The Mac opens a separate player. On the same trusted private Wi-Fi, scan its QR code on the iPad. Leave the window open, then press Control-C to end the session. The private player has separate browser storage. The public site always works without the Mac.
 - **Storage** — Keep using the same address and browser. Mac, iPad, file and web addresses have separate storage. Use Sound → Export Private Backup to move your lines and progress. Backups omit studio connection credentials. Keep the musical content and ratings private. Live microphone recording requires a secure context such as HTTPS or localhost. You can open existing recordings over local Wi-Fi.
+
+## Daily practice
+
+[Open Due today and Repertoire](https://brenbrenbrenbren.github.io/stringwork/#repertoire) in the browser where you saved your licks. The [main app](https://brenbrenbrenbren.github.io/stringwork/) opens this shelf when reviews are waiting. Otherwise it opens Discover.
+
+- **Due today** starts with the three oldest reviews. Expand the list to see the rest. Tap a title to loop that lick and use **Next** to move through the list at your own pace. **Play all** plays every due lick three times in order and returns to the shelf. The right arrow on a pedal or keyboard also advances.
+- Tap **Clean +** or **Miss** to log a rep. During a hands-free run the grade saves the speed for next time without restarting the three plays. Listening alone leaves a lick due. New saves are due immediately. Each grade schedules the next review in 1, 2, 3 or 7 local calendar days for zero, one, two or three learned keys. Overdue pieces stay in the queue.
+- **Repertoire** shows every saved lick, with loved pieces first. Tap the play icon to hear one or **Practice** to open its tab. Tap a key to work on that transposition. A dash means unplayed, a percentage is the saved speed, and a fraction shows consecutive clean reps at 95% speed or faster. Three earn a check. The last practice date includes reps in any key.
 
 ## Home key
 
@@ -48,7 +56,7 @@ Use **Write → Bring a line** or **Practice → Switch → Bring a line**. Set 
 
 Use Node 20.1+ and npm. Run `npm ci`, then `npm run dev` for development or `npm run build` for the web and single-file copies. Rebuild after edits before using the iPad launcher. All four guitar voices are included.
 
-- `npm test` checks pitch, fret reach, writer, progression, timing, imports and taste ranking. `npm run test:e2e` builds, uses installed Chrome and checks the launcher on loopback. For WebKit, run `node node_modules/playwright-core/cli.js install webkit` then `WEBKIT=1 node test/discover-e2e.mjs` or `WEBKIT=1 node test/practice-e2e.mjs`.
+- `npm test` checks pitch, fret reach, writer, progression, timing, imports, daily scheduling and taste ranking. `npm run test:e2e` builds, uses installed Chrome and checks the launcher on loopback. For WebKit, run `node node_modules/playwright-core/cli.js install webkit` then `WEBKIT=1 node test/reviews-e2e.mjs`, `WEBKIT=1 node test/discover-e2e.mjs` or `WEBKIT=1 node test/practice-e2e.mjs`.
 - `src/core/` owns musical data, the writer, practice scheduling, imports and taste. `src/audio/` handles playback, local transcription and recording. `src/ui/` owns tab, import forms and local preferences. `src/main.ts` connects the three views.
 - See [Sound sources and optional Mac setup](docs/SOUND_RESEARCH.md) for sample provenance, limitations, reproducible conversion and plugin tests. The browser instruments work without a plugin host.
 

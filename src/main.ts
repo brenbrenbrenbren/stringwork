@@ -11,6 +11,7 @@ import { hasHarmony, melodyBars, practicePass, type PracticeRun } from './core/p
 import * as engine from './audio/engine';
 import * as recorder from './audio/recorder';
 import { PICKED_RUN, STARTER_REPERTOIRE } from './core/repertoire';
+import { afterDays, certifiedKeys, midnight, reviewShelf } from './core/reviews';
 import {
   createProgress,
   isFullyMastered,
@@ -50,13 +51,14 @@ import { interpretPlainRequest, nudgeNote, shiftNoteStrings, transposeLickToToni
 import { exportPrivateBackup, importPrivateBackup, loadPreferences, savePreferences } from './ui/store';
 import { openLineEditor } from './ui/bring';
 import { icon, swipeControls, wireCardSwipe } from './ui/discover';
+import { esc } from './ui/html';
+import { shelfView } from './ui/shelf';
 import { TabSheet } from './ui/tab';
 
 type View = 'discover' | 'practice' | 'write';
 type DiscoverFilter = 'for-you' | 'runs' | 'fiddle' | 'solos' | 'speed' | 'later' | 'repertoire';
 
 const $ = <T extends HTMLElement>(sel: string, root: ParentNode = document): T => root.querySelector<T>(sel)!;
-const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
 // Public deployments use redistributable guitar banks only. The plugin host
 // is private to the local app and is never contacted by a hosted copy.
@@ -88,7 +90,10 @@ engine.setSoundConfig(prefs.sound);
 
 const initialHash = window.location.hash.replace('#', '');
 let view: View = example ? 'practice' : initialHash === 'practice' || initialHash === 'write' ? initialHash : 'discover';
-let discoverFilter: DiscoverFilter = 'for-you';
+let discoverFilter: DiscoverFilter = initialHash === 'repertoire' || (!initialHash && reviews().due.length)
+  ? 'repertoire' : 'for-you';
+let shelfDay = 0;
+let dayTimer = 0;
 let cardSpeedPct = 100;
 let cardBacking = false;
 let replayReviewed = false;
@@ -112,6 +117,8 @@ let practiceBaseKey = practiceSource.key;
 let practiceSpeedPct = audition || connectedExample ? 100 : melodyExample ? 75 : 80;
 let ramp = false;
 let autoNext = false;
+// Freeze today's order for the run. Each grade changes the live shelf.
+let reviewQueue: Lick[] | undefined;
 let passNumber = 1;
 let practiceMode: PlayMode = example ? 'lead' : 'both';
 // Temporary listening choice for one piece. The original mix, tab, edits and
@@ -153,6 +160,32 @@ function toast(msg: string): void {
 
 function allCatalog(): Lick[] {
   return [...prefs.customLicks, ...STARTER_REPERTOIRE];
+}
+
+function reviews() {
+  return reviewShelf(allCatalog(), prefs.progress);
+}
+
+function leaveSet() {
+  autoNext = false;
+  reviewQueue = undefined;
+}
+
+function showDiscovery(filter: DiscoverFilter) {
+  stopAllAudio();
+  leaveSet();
+  view = 'discover';
+  cardHeardSec = 0;
+  discoverFilter = filter;
+  undoSwipe = undefined;
+  renderShell();
+  window.scrollTo(0, 0);
+}
+
+function finishReviews() {
+  showDiscovery('repertoire');
+  const remaining = reviews().due.length;
+  toast(remaining ? `Run finished · ${remaining} still due` : 'All caught up for today.');
 }
 
 function melodyActive(line: Lick): boolean {
@@ -291,6 +324,7 @@ function practiceList(): Lick[] {
 function savePracticeEdit() {
   // Keep the original fingering available when editing a starter or a transposition.
   if (!practiceLick.custom || practiceLick.key.tonic !== practiceBaseKey.tonic) {
+    if (reviewQueue) leaveSet();
     practiceOriginId = practiceLick.id = 'edit-' + Date.now().toString(36);
     practiceLick.title = practiceLick.title.slice(0, 110) + ' · edit';
     practiceLick.custom = true;
@@ -322,26 +356,41 @@ function refreshTempo() {
 }
 
 function practiceOptions(initial: engine.PlayPlan): engine.PlaybackOptions {
-  const catalog = practiceList();
+  const catalog = reviewQueue ?? practiceList();
   const first = catalog.findIndex(l => l.id === practiceOriginId);
-  const order = autoNext && !loopBars ? [...catalog.slice(first + 1), ...catalog.slice(0, first)] : [];
-  const pieces = [practiceLick, ...order.map(l => transposeLickToTonic(structuredClone(l), prefs.homeTonic))];
-  const run: PracticeRun = { ramp, start: practiceSpeedPct, mode: initial.mode, pieces: pieces.length };
+  const daily = !!reviewQueue && autoNext && !loopBars;
+  const order = daily ? catalog.slice(first + 1)
+    : autoNext && !loopBars ? [...catalog.slice(first + 1), ...catalog.slice(0, first)] : [];
+  // Transpose on audio lookahead, so a large shelf doesn't delay the first note.
+  const tonic = prefs.homeTonic;
+  const pieces = [practiceLick];
+  function pieceAt(index: number) {
+    return pieces[index] ??= transposeLickToTonic(structuredClone(order[index - 1]), tonic);
+  }
+  const run: PracticeRun = { ramp, start: practiceSpeedPct, mode: initial.mode, pieces: order.length + 1, finite: daily };
+  function passAt(turn: number) {
+    const pass = practicePass(run, turn);
+    if (daily && pass && pass.index > 0 && !run.ramp) {
+      pass.speed = savedSpeed(order[pass.index - 1], tonic);
+    }
+    return pass;
+  }
   return {
     planAt(turn) {
-      const pass = practicePass(run, turn);
+      const pass = passAt(turn);
       if (!pass) return null;
-      const l = pieces[pass.index];
+      const l = pieceAt(pass.index);
       return { ...initial, tempo: l.tempo * pass.speed / 100, notes: playingBars(l).flatMap(b => b.notes),
         spans: spansOf(l.chords, l.beats), beats: l.beats,
         loop: pass.index === 0 ? initial.loop : [0, l.bars.length * l.beats] };
     },
     onPass(turn) {
-      const pass = practicePass(run, turn)!;
+      const pass = passAt(turn)!;
       passNumber = pass.rep;
       practiceSpeedPct = pass.speed;
-      if (pieces[pass.index] !== practiceLick) {
-        practiceLick = pieces[pass.index];
+      const piece = pieceAt(pass.index);
+      if (piece !== practiceLick) {
+        practiceLick = piece;
         practiceMode = initial.mode;
         practiceSource = order[pass.index - 1];
         practiceOriginId = practiceLick.id;
@@ -352,6 +401,7 @@ function practiceOptions(initial: engine.PlayPlan): engine.PlaybackOptions {
       refreshTempo();
     },
     onEnd(error) {
+      if (daily && !error) return finishReviews();
       autoNext = false;
       resetRun();
       renderMain();
@@ -557,17 +607,7 @@ function wireRoller(): void {
 /* ---------- Discover Logic ---------- */
 
 function getDiscoverCards(forecast?: { skip: string; weights: Record<string, number> }): { lick: Lick; reason: string }[] {
-  if (discoverFilter === 'repertoire') {
-    const keptIds = Object.values(prefs.progress)
-      .filter((p) => p.shelf === 'repertoire' || p.shelf === 'favourite')
-      .sort((a, b) => Number(b.shelf === 'favourite') - Number(a.shelf === 'favourite') || b.updatedAt - a.updatedAt)
-      .map((p) => p.lickId);
-    const catalog = allCatalog();
-    return keptIds
-      .map((id) => catalog.find((l) => l.id === id))
-      .filter((l): l is Lick => !!l)
-      .map((lick) => ({ lick, reason: 'In your repertoire' }));
-  }
+  if (discoverFilter === 'repertoire') return [];
   // Previously reviewed cards can only reappear by explicit request. Personal
   // imports live on the shelf, separate from unsolicited recommendations.
   const catalog = discoverFilter === 'later'
@@ -606,6 +646,7 @@ function resetDiscovery(filter: DiscoverFilter) {
   replayReviewed = false;
   undoSwipe = undefined;
   renderMain();
+  window.scrollTo(0, 0);
   startCard();
 }
 
@@ -692,8 +733,15 @@ function handleSwipe(lick: Lick, verdict: SwipeVerdict): void {
   startCard();
 }
 
-function openInPractice(lick: Lick, opts: { ear?: boolean; tonic?: number } = {}): void {
+function savedSpeed(lick: Lick, tonic: number): number {
+  const shift = shortestShift(lick.key.tonic, tonic);
+  return prefs.progress[lick.id]?.keys.find(k => k.shift === shift)?.tempoPct ?? 75;
+}
+
+function openInPractice(lick: Lick, opts: { ear?: boolean; tonic?: number; reviews?: Lick[] } = {}): void {
   stopAllAudio();
+  if (reviewQueue && !opts.reviews) leaveSet();
+  reviewQueue = opts.reviews;
   undoSwipe = undefined;
   practiceOriginId = lick.id;
   practiceBaseKey = lick.key;
@@ -709,15 +757,14 @@ function openInPractice(lick: Lick, opts: { ear?: boolean; tonic?: number } = {}
     prefs.progress[lick.id] = createProgress(lick.id, lick.custom && !moreLines.some(l => l.id === lick.id) ? 'repertoire' : 'practice');
     persist();
   }
-  const shiftNow = practiceShift();
-  const km = prefs.progress[lick.id].keys.find((k) => k.shift === shiftNow);
-  practiceSpeedPct = ramp ? prefs.rampStart : km?.tempoPct ?? 75;
+  practiceSpeedPct = ramp ? prefs.rampStart : savedSpeed(lick, practiceLick.key.tonic);
   earFirst = opts.ear ?? false;
   loopBars = null;
   selectedBar = null;
   selectedNote = null;
   view = 'practice';
   renderShell();
+  window.scrollTo(0, 0);
 }
 
 /* ---------- Views ---------- */
@@ -752,6 +799,7 @@ function renderShell(): void {
 }
 
 function renderMain(): void {
+  clearTimeout(dayTimer);
   activeSheet?.destroy();
   activeSheet = null;
   refreshSoundLabel();
@@ -763,12 +811,15 @@ function renderMain(): void {
 }
 
 function renderDiscover(stage: HTMLElement): void {
-  const repCount = Object.values(prefs.progress).filter((p) => p.shelf === 'repertoire' || p.shelf === 'favourite').length;
+  const shelf = reviews();
+  shelfDay = midnight(shelf.now);
+  dayTimer = window.setTimeout(renderMain, midnight(afterDays(shelf.now, 1)) - shelf.now + 100);
+  const repCount = shelf.saved.length;
   const laterCount = Object.values(prefs.progress).filter((p) => p.shelf === 'later').length;
 
   const tabs: [DiscoverFilter, string][] = [
     ['for-you', 'For You'],
-    ['repertoire', `Repertoire${repCount ? ` · ${repCount}` : ''}`],
+    ['repertoire', shelf.due.length ? `Repertoire · ${shelf.due.length} due` : `Repertoire${repCount ? ` · ${repCount}` : ''}`],
     ['later', `Later${laterCount ? ` · ${laterCount}` : ''}`],
     ['runs', 'Runs'],
     ['fiddle', 'Fiddle'],
@@ -776,41 +827,22 @@ function renderDiscover(stage: HTMLElement): void {
     ['speed', 'Speed'],
   ];
 
+  const filters = `<div class="filter-tabs">${tabs.map(([id, label]) =>
+    `<button data-filter="${id}" aria-pressed="${discoverFilter === id}">${label}</button>`).join('')}</div>`;
+  if (discoverFilter === 'repertoire') {
+    stage.innerHTML = `<div class="filter-strip">${filters}</div>` + shelfView(shelf);
+    return;
+  }
+
   let feed = getDiscoverCards();
   if (!feed.length && prefs.freshVariations && discoverFilter === 'for-you' && !replayReviewed) {
     writeMoreLines();
     feed = getDiscoverCards();
   }
 
-  if (discoverFilter === 'repertoire') {
-    stage.innerHTML = `
-      <div class="filter-strip">
-        <div class="filter-tabs">${tabs.map(([id, label]) => `<button data-filter="${id}" aria-pressed="${discoverFilter === id}">${label}</button>`).join('')}</div>
-      </div>
-      ${
-        feed.length
-          ? `<div class="shelf-grid">${feed
-              .map(({ lick }) => {
-                const prog = prefs.progress[lick.id];
-                const mastered = isFullyMastered(prog);
-                const star = prog?.shelf === 'favourite' ? '★ ' : '';
-                const certs = prog ? prog.keys.slice(0, 3).filter((k) => k.cleanAtTarget).length : 0;
-                return `<button class="shelf-item" data-open-lick="${esc(lick.id)}">
-                  <strong>${star}${esc(lick.title)}</strong>
-                  <span>${esc(lick.touchstone)}</span>
-                  <span>${mastered ? 'Learned in 3 keys' : `${certs}/3 keys clean`} · ${lick.chords.length} bars</span>
-                </button>`;
-              })
-              .join('')}</div>`
-          : `<div class="discover-card"><h2 class="card-title">Your repertoire starts here</h2><p class="card-sub">Swipe right or tap Like on any card in Discover to build a repertoire tailored to your hands.</p><div><button class="primary" data-filter="for-you">Back to Discover</button></div></div>`
-      }
-    `;
-    return;
-  }
-
   const top = feed[0];
   const strip = `<div class="filter-strip">
-    <div class="filter-tabs">${tabs.map(([id, label]) => `<button data-filter="${id}" aria-pressed="${discoverFilter === id}">${label}</button>`).join('')}</div>
+    ${filters}
     <button class="ghost taste-toggle" data-act="open-taste">${icon('taste')} Taste</button>
     </div>`;
   if (!top) {
@@ -935,8 +967,16 @@ function renderPractice(stage: HTMLElement): void {
   const prog = prefs.progress[practiceOriginId] ?? createProgress(practiceOriginId, 'practice');
   const currentShift = practiceShift();
   const mastered = isFullyMastered(prog);
-  const list = practiceList();
+  const list = reviewQueue ?? practiceList();
+  const position = list.findIndex(l => l.id === practiceOriginId) + 1;
+  const lastReview = reviewQueue && position === list.length;
+  const saved = prog.shelf === 'favourite' || prog.shelf === 'repertoire';
   const take = recorder.getLastTake();
+  const nextButton = `<button class="next-piece" aria-label="${lastReview ? 'Finish reviews' : 'Next lick'}" data-act="next-piece"
+    ${!reviewQueue && list.length < 2 ? 'disabled' : ''}>${lastReview ? 'Finish' : 'Next →'}</button>`;
+  const playButton = `<button class="primary play-big" data-role="play-btn" data-idle-label="Play" data-act="play">${engine.isPlaying() ? 'Stop' : 'Play'}</button>`;
+  const grades = `<button class="clay" data-act="rep-miss" title="Drop tempo 6% (Shortcut: X)">Miss</button>
+    <button class="sage" data-act="rep-clean" title="Raise tempo & build 3-key mastery (Shortcut: C)">Clean +</button>`;
 
   const masteryChips = MASTERY_SHIFTS.map((shift) => {
     const km = prog.keys.find((k) => k.shift === shift);
@@ -1014,6 +1054,10 @@ function renderPractice(stage: HTMLElement): void {
 
   stage.innerHTML = `
     ${routineHtml}
+    ${saved ? `<div class="review-nav">
+      <button class="ghost" data-act="repertoire">${icon('prev')} Repertoire</button>
+      ${reviewQueue ? `<span aria-live="polite">Due today · ${position} of ${list.length}</span>` : ''}
+    </div>` : ''}
     <div class="practice-header">
       <div class="practice-title-wrap">
         <h1 class="practice-title">${esc(practiceLick.title)}</h1>
@@ -1024,7 +1068,7 @@ function renderPractice(stage: HTMLElement): void {
         <span class="roller-label">${mastered ? 'Learned' : '3-Key Goal'}</span>
         ${masteryChips}
         <button class="ghost" data-act="open-repertoire">Switch</button>
-        <button class="next-piece" aria-label="Next lick" data-act="next-piece" ${list.length < 2 ? 'disabled' : ''}>Next →</button>
+        ${saved ? '' : nextButton}
       </div>
     </div>
 
@@ -1044,13 +1088,14 @@ function renderPractice(stage: HTMLElement): void {
     ${contextHtml}
     ${recHtml}
 
+    ${saved ? `<div class="review-controls">${playButton}${grades}${nextButton}</div>` : ''}
     <section class="practice-deck">
       ${ramp || autoNext || mix === 'turns' ? `<div class="pass-status">
         <span>${ramp ? 'Start at ' + prefs.rampStart + '% · +5% per ' + (mix === 'turns' ? 'pair' : 'loop') + ' up to 100%' : autoNext ? 'Three plays per piece' : 'Take turns'}</span>
         <strong data-pass aria-live="polite"></strong></div>` : ''}
       <div class="deck-row">
         <div class="deck-group">
-          <button class="primary play-big" data-role="play-btn" data-idle-label="Play" data-act="play">${engine.isPlaying() ? 'Stop' : 'Play'}</button>
+          ${saved ? '' : playButton}
           <div class="stepper" role="group" aria-label="Tempo">
             <button data-speed="-5" aria-label="Slower">−</button>
             <output data-tempo></output>
@@ -1062,10 +1107,7 @@ function renderPractice(stage: HTMLElement): void {
           ${loopBars ? `<button data-act="clear-loop" aria-pressed="true">Loop ${loopBars[0] + 1}–${loopBars[1]} ×</button>` : ''}
         </div>
 
-        <div class="deck-group">
-          <button class="clay" data-act="rep-miss" title="Drop tempo 6% (Shortcut: X)">Miss</button>
-          <button class="sage" data-act="rep-clean" title="Raise tempo & build 3-key mastery (Shortcut: C)">Clean +</button>
-        </div>
+        ${saved ? '' : `<div class="deck-group">${grades}</div>`}
       </div>
 
       <div class="deck-row">
@@ -1376,7 +1418,8 @@ function openSoundModal(): void {
 
 function openRepertoireModal(): void {
   const modal = $<HTMLDialogElement>('#modal');
-  const list = practiceList();
+  const list = reviewQueue ?? practiceList();
+  const shelf = reviews();
   const other = allCatalog().filter(l => !list.some(p => p.id === l.id));
 
   modal.innerHTML = `
@@ -1384,18 +1427,22 @@ function openRepertoireModal(): void {
       <h2>Choose a piece</h2>
       <button class="ghost" data-act="close-modal">Done</button>
     </div>
+    ${shelf.saved.length ? `<button class="voice-option set-option" data-act="repertoire">
+      <span><strong>Repertoire</strong><small>${shelf.due.length} due today · ${shelf.saved.length} saved</small></span>
+      ${icon('next')}
+    </button>` : ''}
     <button class="voice-option set-option" data-act="bring-line">
       <span><strong>Bring a line</strong><small>My tab, notes, MIDI or solo recording</small></span><span>＋</span>
     </button>
-    <button class="voice-option set-option" data-act="play-set" aria-pressed="${autoNext}" ${list.length < 2 ? 'disabled' : ''}>
-      <span><strong>${autoNext ? 'Stop hands-free set' : 'Play hands-free from here'}</strong><small>Three repetitions each · ${list.length} pieces · one trip through the list</small></span>
+    <button class="voice-option set-option" data-act="play-set" aria-pressed="${autoNext}" ${!reviewQueue && list.length < 2 ? 'disabled' : ''}>
+      <span><strong>${autoNext ? 'Stop hands-free set' : 'Play hands-free from here'}</strong><small>Three repetitions each · ${reviewQueue ? 'Due today' : list.length + ' pieces · one trip through the list'}</small></span>
       <span>${autoNext ? 'Stop' : 'Play'}</span>
     </button>
     <div style="display:flex;flex-direction:column;gap:8px">
       ${[...list, ...other]
         .map((l) => {
           const p = prefs.progress[l.id];
-          const certs = p ? p.keys.slice(0, 3).filter((k) => k.cleanAtTarget).length : 0;
+          const certs = p ? certifiedKeys(p) : 0;
           return `<button class="voice-option" data-pick-practice="${esc(l.id)}">
             <span><strong>${p?.shelf === 'favourite' ? '★ ' : ''}${esc(l.title)}</strong><small>${esc(l.touchstone)} · ${certs}/3 keys clean</small></span>
             <span>Open</span>
@@ -1454,11 +1501,15 @@ document.addEventListener('click', async (e) => {
 
   if (target.dataset.nav) {
     stopAllAudio();
-    autoNext = false;
+    leaveSet();
     undoSwipe = undefined;
     view = target.dataset.nav as View;
-    if (view === 'discover') cardHeardSec = 0;
+    if (view === 'discover') {
+      cardHeardSec = 0;
+      if (discoverFilter === 'repertoire') discoverFilter = 'for-you';
+    }
     renderShell();
+    window.scrollTo(0, 0);
     return;
   }
 
@@ -1473,9 +1524,15 @@ document.addEventListener('click', async (e) => {
     return;
   }
 
-  if (target.dataset.openLick) {
-    const found = allCatalog().find((l) => l.id === target.dataset.openLick);
-    if (found) openInPractice(found);
+  if (target.dataset.openLick || target.dataset.act === 'play-lick' || target.dataset.act === 'practice-key') {
+    const id = target.dataset.openLick ?? target.dataset.lick;
+    const found = allCatalog().find(l => l.id === id);
+    if (!found) return;
+    activeRoutine = null;
+    const shift = target.dataset.shift;
+    if (target.dataset.act === 'play-lick' && practiceMode === 'chords') practiceMode = 'both';
+    openInPractice(found, { tonic: shift === undefined ? prefs.homeTonic : mod12(found.key.tonic + Number(shift)) });
+    if (target.dataset.act === 'play-lick') await togglePlay();
     return;
   }
 
@@ -1611,6 +1668,23 @@ document.addEventListener('click', async (e) => {
   if (!act) return;
 
   switch (act) {
+    case 'repertoire':
+      showDiscovery('repertoire');
+      break;
+    case 'play-review':
+    case 'play-due': {
+      const queue = reviews().due.map(r => r.lick);
+      const first = act === 'play-due' ? queue[0] : queue.find(l => l.id === target.dataset.lick);
+      if (!first) { renderMain(); break; }
+      activeRoutine = null;
+      melody = undefined;
+      // Individual taps loop until Next. Play all advances hands-free.
+      autoNext = act === 'play-due';
+      if (practiceMode === 'chords') practiceMode = 'both';
+      openInPractice(first, { reviews: queue });
+      await togglePlay();
+      break;
+    }
     case 'play':
       await togglePlay();
       break;
@@ -1705,10 +1779,12 @@ document.addEventListener('click', async (e) => {
       renderMain();
       break;
     case 'next-piece': {
-      const list = practiceList();
-      const next = list[(list.findIndex(l => l.id === practiceOriginId) + 1) % list.length];
+      const list = reviewQueue ?? practiceList();
+      const index = list.findIndex(l => l.id === practiceOriginId) + 1;
+      if (reviewQueue && index >= list.length) return finishReviews();
+      const next = list[index % list.length];
       const resume = engine.isPlaying();
-      openInPractice(next, {ear: earFirst});
+      openInPractice(next, { ear: earFirst, reviews: reviewQueue });
       if (resume) await togglePlay();
       break;
     }
@@ -1745,6 +1821,13 @@ document.addEventListener('click', async (e) => {
       if (!solo) {
         prefs.progress[practiceOriginId] = res.next;
         persist();
+      }
+      // A grade during the three plays must not restart the pass counter.
+      // Keep this take at its actual tempo and use the saved speed next time.
+      if (reviewQueue && autoNext && engine.isPlaying() && !solo) {
+        toast(`${clean ? 'Clean' : 'Miss'} · ${res.newTempoPct}% next time`);
+        renderMain();
+        break;
       }
       practiceSpeedPct = ramp ? Math.min(100, res.newTempoPct) : res.newTempoPct;
       if (solo) {
@@ -1803,6 +1886,8 @@ document.addEventListener('click', async (e) => {
       renderMain();
       break;
     case 'start-smart-session':
+      stopAllAudio();
+      leaveSet();
       startSmartFingerSession();
       break;
     case 'routine-next':
@@ -1947,6 +2032,8 @@ document.addEventListener('click', async (e) => {
         if (!file) return;
         try {
           prefs = importPrivateBackup(await file.text());
+          stopAllAudio();
+          leaveSet();
           availableVoices(prefs);
           if (bovoPlayer) {
             prefs.sound.studioEndpoint = location.origin;
@@ -2066,6 +2153,12 @@ document.addEventListener('visibilitychange', () => {
     startWhenVisible = false;
     startCard();
   }
+  if (!document.hidden && view === 'discover' && shelfDay !== midnight(Date.now())) renderMain();
+});
+
+window.addEventListener('hashchange', () => {
+  if (location.hash === '#repertoire') showDiscovery('repertoire');
+  if (location.hash === '#discover') showDiscovery('for-you');
 });
 
 renderShell();
