@@ -111,3 +111,9 @@ Prepend a batch to `editions` in `src/core/editions.ts`. Verify each performance
 In Saved, tap Session beside a Discover like to start there, or Start for today's rotation. Up to three likes play three times each with a softer chord part. The final four bars borrow two playing gestures, favoring different players when available. With a single influence, the line supplies a contrasting answer. Tap + Save to keep it. Clean and Miss still log practice.
 
 Swipes live in each browser. In Saved or My style, choose Sync picks → Share picks. AirDrop the readable JSON file to your own device or save it in private Files storage. On the other device use Saved → Sync picks → Merge file. Repeat in reverse for two-way updates. The newest choice per lick wins, existing saves remain, and importing twice won't count votes twice. Only Discover choices and any saved Discover variation scores travel. Recordings, practice history, settings and personal drafts stay local.
+
+### Playing noises
+
+In Sound & Controls, toggle Playing noises or adjust its level (default 35%). Connected notes share one pick. Releases follow fretted notes and larger shifts use string friction. The layer follows the guitar line and stays silent for violin, backing-only turns and Listen.
+
+Six short CC0 excerpts from [Karoryfer Black and Green Guitars](https://github.com/sfzinstruments/karoryfer.black-and-green-guitars), recorded by Brian Wood, share one 12 KB mono MP3. The shift sounds use filtered friction from longer releases. Run `python3 scripts/prepare-noises.py path/to/green-v1.zip` to rebuild from the original archive. The portable player embeds the file and offline mode caches it separately.

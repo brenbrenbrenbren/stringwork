@@ -1,3 +1,4 @@
+import { playingTouches, playTouch, warmTouches } from './noises';
 import { fingerPosition, guitarSample, loadGuitarNotes, sampleBytes, trimGuitarNotes, isSampledGuitar, guitarAsset, tuningCents, type SampledGuitar } from './samples';
 import { chordTones, mod12, pitch } from '../core/theory';
 import { connectedRoom, connectedStrokes, playStroke, STRING_RELEASE, type Stroke } from './connected';
@@ -131,6 +132,8 @@ let config: SoundConfig = {
   studioToken: '',
   backingLevel: 0.34,
   roomWet: 0.09,
+  playingNoises: true,
+  noiseLevel: .35,
 };
 
 let activeVoices: ActiveVoice[] = [];
@@ -164,6 +167,7 @@ let state: Transport | null = null;
 export function setSoundConfig(next: Partial<SoundConfig>): void {
   if (next.studioEndpoint !== undefined && next.studioEndpoint !== config.studioEndpoint) studioBridgeVoices = [];
   config = { ...config, ...next };
+  if (ctx && state && config.playingNoises && config.noiseLevel && state.current.plan.voice!=='violin') warmTouches(ctx);
   if (roomSend && ctx) {
     roomSend.gain.setTargetAtTime(config.roomWet, ctx.currentTime, 0.04);
   }
@@ -463,11 +467,13 @@ function buildLeadHits(plan: PlayPlan, turn: number): ScheduledHit[] {
   if (plan.mode === 'turns' && turn % 2 === 1) return [];
   const leadVoice = plan.voice === 'studio' ? 'picked' : plan.voice;
   if (leadVoice === 'connected' || isSampledGuitar(leadVoice)) {
-    return connectedStrokes(plan.notes, plan.loop, plan.tempo, leadVoice).map(stroke => ({
+    const strokes=connectedStrokes(plan.notes, plan.loop, plan.tempo, leadVoice);
+    const hits:ScheduledHit[]=strokes.map(stroke => ({
       at: plan.loop[0] + stroke.start * plan.tempo / 60,
       assets: [stroke.asset],
       run: when => playGuitar(stroke, when, leadVoice),
     }));
+    return hits.concat(touchHits(plan,turn,strokes));
   }
   return plan.notes
     .filter((n) => n.at >= plan.loop[0] - 1e-6 && n.at < plan.loop[1] - 1e-6)
@@ -491,6 +497,23 @@ function buildLeadHits(plan: PlayPlan, turn: number): ScheduledHit[] {
         });
       },
     }));
+}
+
+function touchHits(plan:PlayPlan, turn:number, planned?:Stroke[]):ScheduledHit[]{
+  if(plan.voice==='violin' || studioMode(plan,turn).mode==='chords') return [];
+  const voice=isSampledGuitar(plan.voice)?plan.voice:'connected';
+  const strokes=planned ?? connectedStrokes(plan.notes,plan.loop,plan.tempo,voice);
+  const beat=60/plan.tempo;
+  const touches=playingTouches(strokes,(plan.loop[1]-plan.loop[0])*beat,turn);
+  if(config.playingNoises && config.noiseLevel && touches.length) warmTouches(ensureContext());
+  return touches.map(t=>({
+    at:plan.loop[0]+t.time/beat,
+    run(when){
+      if(!config.playingNoises || !ctx || !masterGain) return;
+      const source=playTouch(ctx,masterGain,t,when,config.noiseLevel*(voice==='fingerstyle' ? .72 : 1));
+      if(source) trackSource(source);
+    }
+  }));
 }
 
 function collectHits(plan: PlayPlan, turn: number): ScheduledHit[] {
@@ -589,7 +612,7 @@ async function prepareHits(plan: PlayPlan, turn: number): Promise<ScheduledHit[]
       trackSource(source);
       // Use exactly the written number of beats. Codec padding must never set the tempo.
       source.start(when, 0, (plan.loop[1] - plan.loop[0]) * beatSec);
-    } }, ...backing];
+    } }, ...backing, ...touchHits(plan,turn)];
   }
   const hits = collectHits(plan, turn);
   const samples = loadGuitarNotes(c, hits.flatMap(h => h.assets ?? []));
@@ -763,7 +786,7 @@ export async function previewNote(note: NoteEvent, voice: VoiceId): Promise<void
   const hits = await prepareHits({
     notes: [{ ...note, at: 0, d: .9 }], spans: [], mode: 'lead', tempo: 60, beats: 4, loop: [0, 1.5], voice
   }, 0);
-  if (seq === playSeq) for (const h of hits) h.run(c.currentTime + .02, 1);
+  if (seq === playSeq) for (const h of hits) h.run(c.currentTime + .02 + h.at, 1);
 }
 
 export function getAudioContext(): AudioContext {

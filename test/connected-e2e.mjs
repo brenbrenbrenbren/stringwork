@@ -30,7 +30,7 @@ await page.addInitScript(() => {
   window.attacks = [];
   const moves = new WeakMap();
   AudioBufferSourceNode.prototype.start = function(time, offset, ...args) {
-    window.attacks.push({ time, offset, rate: this.playbackRate.value, cents: this.detune.value,
+    if (this.buffer.duration > .2) window.attacks.push({ time, offset, rate: this.playbackRate.value, cents: this.detune.value,
       moves: moves.get(this.detune) ?? [] });
     return start.call(this, time, offset, ...args);
   };

@@ -18,7 +18,7 @@ for (let n = 40; n <= 81; n++) {
     for (const variant of [1, 2]) files.push(`electric/${n}-${layer}-${variant}.mp3`);
   }
 }
-files.push('connected-room.wav');
+files.push('connected-room.wav','playing.mp3');
 const audio = Object.fromEntries(files.map(f => ['audio/' + f, read('audio/' + f, 'base64')]));
 const script = read(html.match(/<script [^>]*src="(.+?\.js)"/)[1]).replace(/\/\/# sourceMappingURL=.*$/m, '');
 const css = read(html.match(/href="(.*?\.css)"/)[1])
@@ -44,6 +44,7 @@ const offlineGroup = (name, paths) => {
 };
 const player = ['index.html', 'manifest.webmanifest', 'NOTICES.txt', ...readdirSync('dist/assets')
   .filter(f => /\.(?:woff2?|css|js)$/.test(f)).map(f => 'assets/' + f)];
-const manifest = [offlineGroup('player', player), offlineGroup('guitars', Object.keys(audio))];
+const manifest = [offlineGroup('player', player), offlineGroup('guitars', Object.keys(audio).filter(p=>p!=='audio/playing.mp3')),
+  offlineGroup('touch', ['audio/playing.mp3'])];
 writeFileSync('dist/sw.js', 'const offlineFiles = ' + JSON.stringify(manifest) + ';\n' +
   readFileSync(new URL('offline-worker.js', import.meta.url), 'utf8'));

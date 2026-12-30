@@ -1728,3 +1728,5 @@ kbd {
 .listen-story p, .mic-check { font-size:14px; color:var(--ink-soft); }
 .listen-story .taste-table th { white-space:normal; overflow-wrap:anywhere; }
 .score .mic-check button, .coach .calibrate { color:var(--amber); min-height:44px; }
+#noise-level { width:100%; min-height:44px; accent-color:var(--amber); }
+.noise-credit { display:block; color:var(--ink-soft); margin:4px 0 14px; font-size:12px; }

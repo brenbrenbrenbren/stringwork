@@ -117,8 +117,8 @@ try {
     return { notes: all.filter(k => k.endsWith('.mp3')).length, room: all.some(k => k.endsWith('connected-room.wav')),
       extra: all.filter(k => !/\.(html|webmanifest|txt|js|css|woff2?|mp3|wav)$/.test(k)) };
   });
-  assert.deepEqual(cached, { notes: 384, room: true, extra: [] });
-  console.log('ok  Installed scoped offline player, 384 guitar samples and room sound');
+  assert.deepEqual(cached, { notes: 385, room: true, extra: [] });
+  console.log('ok  Installed scoped offline player, 384 guitar samples, playing noises and room sound');
   await tap('close-modal');
   if (!live) {
     await page.evaluate(async () => {

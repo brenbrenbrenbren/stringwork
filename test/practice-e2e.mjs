@@ -24,7 +24,7 @@ await page.addInitScript(()=>{
   const start = AudioBufferSourceNode.prototype.start;
   window.attacks = [];
   AudioBufferSourceNode.prototype.start = function(time,...args) {
-    window.attacks.push([time, this.playbackRate.value, this.buffer.duration]);
+    if (this.buffer.duration > .2) window.attacks.push([time, this.playbackRate.value, this.buffer.duration]);
     return start.call(this,time,...args);
   };
 });

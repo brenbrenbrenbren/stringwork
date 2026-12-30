@@ -1,3 +1,4 @@
+import { playingTouches } from '../src/audio/noises';
 import { describe, expect, it } from 'vitest';
 import { existsSync } from 'node:fs';
 import { connectedStrokes } from '../src/audio/connected';
@@ -122,4 +123,17 @@ describe('Connected nylon', () => {
     old.sound.voice = 'electric';
     expect(importPrivateBackup(JSON.stringify(old)).sound.voice).toBe('electric');
   });
+});
+
+it('articulates string gestures without re-picking slurs or releasing a held fret',()=>{
+  const part=whole(104);
+  const actions=playingTouches(part,16*60/104,0);
+  expect(actions.filter(t=>t.kind==='pick')).toHaveLength(21);
+  expect(actions.filter(t=>t.kind==='shift').length).toBeGreaterThanOrEqual(2);
+  const held=[0,1].map(at=>({at,d:1,spots:[{s:3,f:5}]}));
+  const played=playingTouches(connectedStrokes(held,[0,2],60),2,0);
+  expect(played.map(t=>t.kind)).toEqual(['pick','pick','lift']);
+  const linked=connectedStrokes(notes,[4,8],104);
+  expect(playingTouches(linked,4*60/104,0).some(t=>t.kind==='pick' && t.time<.04)).toBe(false);
+  expect(defaultPreferences().sound.playingNoises).toBe(true);
 });

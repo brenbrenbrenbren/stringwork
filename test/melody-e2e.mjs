@@ -31,7 +31,7 @@ await page.addInitScript(() => {
   const start = AudioBufferSourceNode.prototype.start;
   window.attacks = [];
   AudioBufferSourceNode.prototype.start = function(time, ...args) {
-    window.attacks.push({ time, cents: this.detune.value });
+    if (this.buffer.duration > .2) window.attacks.push({ time, cents: this.detune.value });
     return start.call(this, time, ...args);
   };
 });

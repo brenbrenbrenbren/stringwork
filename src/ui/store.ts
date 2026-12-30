@@ -23,6 +23,8 @@ export const DEFAULT_SOUND: SoundConfig = {
   studioToken: '',
   backingLevel: 0.32,
   roomWet: 0.09,
+  playingNoises: true,
+  noiseLevel: .35,
 };
 
 // Migrate the former default once. An explicit choice of Picked nylon after

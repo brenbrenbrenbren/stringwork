@@ -13,6 +13,7 @@ interface Change {
 export interface Stroke {
   start: number;
   string: number;
+  fret?: number;
   asset: string;
   velocity: number;
   gain: number;
@@ -110,7 +111,7 @@ export function connectedStrokes(notes: NoteEvent[], loop: [number, number], tem
         const take = takes.get(key) ?? 0;
         if (!link) takes.set(key, take + 1);
         stroke = {
-          start, string: spot.s, asset: link?.asset ?? guitarAsset(bank, spot, velocity, take),
+          start, string: spot.s, fret: link?.root ?? spot.f, asset: link?.asset ?? guitarAsset(bank, spot, velocity, take),
           velocity, gain, hold: 0, release: 0,
         };
         if (link) stroke.entry = { frets: spot.f - link.root, offset: Math.max(.09, start - link.onset) };

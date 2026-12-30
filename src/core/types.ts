@@ -140,6 +140,8 @@ export interface SoundConfig {
   voiceVersion?: number;
   studioEndpoint: string;
   studioToken: string;
+  playingNoises: boolean;
+  noiseLevel: number;
   backingLevel: number; // 0..1
   roomWet: number; // 0..0.25
 }

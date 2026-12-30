@@ -1674,6 +1674,15 @@ function openSoundModal(): void {
             <span>${s.voice === id ? 'Active' : 'Use'}</span>
           </button>`;
         }).join('') : ''}
+      <button class="voice-option" data-act="playing-noises" aria-pressed="${s.playingNoises}">
+        <span><strong>Playing noises</strong><small>Pick, finger lift and string shifts</small></span>
+        <span>${s.playingNoises?'On':'Off'}</span>
+      </button>
+      <div id="noise-controls" ${s.playingNoises?'':'hidden'}>
+        <label class="field-label" for="noise-level">Noise level · ${Math.round(s.noiseLevel*100)}%</label>
+        <input id="noise-level" type="range" min="0" max="1" step=".05" value="${s.noiseLevel}" />
+      </div>
+      <small class="noise-credit">Karoryfer Black and Green Guitars · Brian Wood · CC0</small>
       <label class="field-label" for="backing-vol">Chord backing level (${Math.round(s.backingLevel * 100)}%)</label>
       <input id="backing-vol" type="range" min="0" max="0.7" step="0.05" value="${s.backingLevel}" />
     </div>
@@ -1977,6 +1986,15 @@ document.addEventListener('click', async (e) => {
   if (!act) return;
 
   switch (act) {
+    case 'playing-noises': {
+      const on=prefs.sound.playingNoises=!prefs.sound.playingNoises;
+      target.setAttribute('aria-pressed',String(on));
+      target.lastElementChild!.textContent=on?'On':'Off';
+      $('#noise-controls').hidden=!on;
+      engine.setSoundConfig(prefs.sound);
+      persist();
+      break;
+    }
     case 'patterns':
       leaveSet();
       openInPractice(lastPattern);
@@ -2486,6 +2504,12 @@ document.addEventListener('input', (e) => {
   const el = e.target as HTMLInputElement;
   if (el.id === 'plain-prompt') writePromptText = el.value;
   if (el.id === 'chord-box') writeChordText = el.value;
+  if (el.id==='noise-level') {
+    prefs.sound.noiseLevel=Number(el.value);
+    $('label[for="noise-level"]').textContent='Noise level · '+Math.round(100*Number(el.value))+'%';
+    engine.setSoundConfig(prefs.sound);
+    persist();
+  }
   if (el.id === 'backing-vol') {
     prefs.sound.backingLevel = Number(el.value);
     $("label[for='backing-vol']").textContent = 'Chord backing level (' + Math.round(100 * Number(el.value)) + '%)';
