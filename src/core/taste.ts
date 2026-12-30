@@ -1,3 +1,4 @@
+import { playerFor, players } from './players';
 import { afterDays, certifiedKeys } from './reviews';
 import { MASTERY_SHIFTS, pitch } from './theory';
 import type { KeyMastery, Lick, LickProgress, SwipeRecord, SwipeVerdict } from './types';
@@ -9,6 +10,7 @@ const styleNames = {
 };
 
 const names: Record<string, string> = {
+  'skill:crosspicking':'Crosspicking', 'skill:fingerstyle':'Fingerstyle', 'skill:fiddle':'Fiddle phrasing',
   'style:country': 'Flatpicked country',
   'skill:double-stops': 'Double stops', 'skill:slide': 'Slides', 'skill:hammer': 'Hammer-ons',
   'skill:pull': 'Pull-offs', 'skill:skip': 'String skips', 'skill:position-shift': 'Position shifts',
@@ -23,6 +25,7 @@ const names: Record<string, string> = {
   'length:short': 'Short phrases', 'length:long': 'Longer lines', 'length:solo': 'Full solos',
   'density:sparse': 'Space between notes', 'density:medium': 'Steady motion', 'density:flowing': 'Busy lines',
 };
+for (const p of players) names['player:'+p.name]=p.name;
 for (const [key, label] of Object.entries(styleNames)) names['style:' + key] = label;
 
 export function traitName(key: string): string {
@@ -78,6 +81,9 @@ export function describeLick(line: Lick) {
     ?? (rate < 2 ? 'feel:space' : 'feel:flow');
   const tags = line.features.filter(f => !f.startsWith('voice:') &&
     !['skill:slide','skill:hammer','skill:pull','skill:double-stops'].includes(f));
+  const player=playerFor(line.id);
+  if (player) tags.push('player:'+player.name);
+  if (line.skills.includes('Crosspicking')) techniques.add('skill:crosspicking');
   const features = [...new Set([style, feel, tempo, level, texture, ...techniques, ...tags])];
   return { style, feel, tempo, level, techniques: [...techniques], features };
 }
@@ -99,7 +105,7 @@ export function updateTasteWeights(
 }
 
 const importance: Record<string, number> = {
-  style: 1.3, feel: 1, skill: 1.15, texture: .8, tempo: .75, level: .7, density: .35, length: .25,
+  player: 2.6, style: 1.3, feel: 1, skill: 1.15, texture: .8, tempo: .75, level: .7, density: .35, length: .25,
 };
 
 export function scoreLickAppeal(lick: Lick, weights: Record<string, number>) {
@@ -120,7 +126,7 @@ export function scoreLickAppeal(lick: Lick, weights: Record<string, number>) {
 
 export function tasteSummary(weights: Record<string, number>) {
   const groups = [
-    ['style', 'Style'], ['feel', 'Feel'], ['tempo', 'Tempo'], ['level', 'Difficulty'], ['skill', 'Technique'],
+    ['player','Players'], ['style', 'Style'], ['feel', 'Feel'], ['tempo', 'Tempo'], ['level', 'Difficulty'], ['skill', 'Technique'],
   ];
   return groups.map(([prefix, label]) => {
     const rows = Object.entries(weights)

@@ -1,4 +1,4 @@
-import { patternInfo, scales, shape } from '../core/patterns';
+import { lineNames, lineOrder, patternInfo, scales, shape } from '../core/patterns';
 import { mod12, noteName, pitch } from '../core/theory';
 import type { Lick, Spot } from '../core/types';
 
@@ -34,10 +34,13 @@ export function patternPanel(lick: Lick, saved: boolean, hidden: boolean) {
       <div class="pattern-row" role="group" aria-label="Fret position">
         ${[0,4,8].map((f,i)=>`<button data-act="pattern-pos" data-index="${i}" aria-pressed="${pos===i}">Frets ${f}–${f+4}</button>`).join('')}
       </div>
-      <p><strong>${color}</strong> · ${scale.cue}</p>
       <div class="pattern-row" role="group" aria-label="Musical line">
-        ${['Line 1','Line 2','Slide to '+dest+'–'+(dest+4)].map((name,i)=>`<button data-act="pattern-line" data-index="${i}" aria-pressed="${line===i}">${name}</button>`).join('')}
+        <select id="pattern-line" aria-label="Study">
+          ${lineOrder.map(i=>`<option value="${i}" ${line===i?'selected':''}>${i<2?scale.phrases[pos*2+i][0]:lineNames[i]}</option>`).join('')}
+        </select>
+        <button data-act="pattern-line" data-index="2" aria-pressed="${shift}">Slide → ${dest}–${dest+4}</button>
       </div>
+      <p>${line>=3?lick.teaches+' ':''}<strong>${color}</strong> · ${scale.cue}</p>
     </div>
     ${hidden?'':`<figure>
       <svg viewBox="0 0 390 162" role="img" aria-label="${root} ${scale.name}. Roots on ${roots}">

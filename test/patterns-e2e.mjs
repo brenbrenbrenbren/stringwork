@@ -29,7 +29,12 @@ try {
   await page.evaluate(()=>document.fonts.ready);
   await page.selectOption('#pattern-mode','4');
   await page.locator('[data-act=pattern-pos]').nth(1).tap();
-  await page.locator('[data-act=pattern-line]').nth(2).tap();
+  assert.equal(await page.inputValue('#pattern-line'),'3');
+  for(const i of [4,5,6,7,8,9,0,1]) {
+    await page.selectOption('#pattern-line',String(i));
+    assert.equal(await page.inputValue('#pattern-line'),String(i));
+  }
+  await tap('pattern-line');
   for (const [width,height] of [[390,844],[320,640],[820,1180],[1180,820]]) {
     await page.setViewportSize({width,height});
     await page.waitForTimeout(300);

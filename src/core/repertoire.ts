@@ -574,3 +574,36 @@ export const STARTER_REPERTOIRE: Lick[] = [
     ],
   }),
 ];
+
+// Original two-bar player studies. Spots are string/fret pairs, low E = 0.
+function study(id:string,title:string,style:Lick['wish']['style'],tempo:number,teaches:string,
+  skills:string[], sequence:[number,number,number,number,number?,number?][]) {
+  return makeLick({id,title,style,tempo,teaches,subtitle:teaches,touchstone:'Player studies',
+    length:'short',chords:'A D | E A',busy:2,where:'middle',skills,
+    features:skills.map(s=>'skill:'+s),notes:sequence.map(([at,d,s,f,s2,f2],i)=>({
+      at,d,spots:s2===undefined?[{s,f}]:[{s,f},{s:s2,f:f2!}],
+      vel:[.78,.54,.65,.72,.59][i%5],offsetMs:[0,7,-3,11,5][i%5],
+      ring:s2!==undefined || f===0,
+    }))});
+}
+STARTER_REPERTOIRE.push(
+  study('switchback','Switchback','arpeggio',94,'Bring out the highest note of each roll. Keep the return stroke light.',
+    ['crosspicking','arpeggio','skip'],[
+      [0,.5,2,7],[.5,.5,4,5],[1,.5,3,6],[1.5,.5,5,5],[2,.5,4,7],[2.5,.5,3,7],[3,.8,5,5],
+      [4,.5,2,6],[4.5,.5,4,5],[5,.5,3,4],[5.5,.5,5,4],[6,1,5,5],[7,.8,4,5]]),
+  study('side-light','Side Light','open',72,'Let the high E hang over D. Release it just before the bass changes.',
+    ['open','voice-leading'],[
+      [0,1.5,4,2,5,0],[1.5,.5,3,2],[2,1,4,3,5,0],[3,.7,3,2],[4,1.25,3,1,4,0],
+      [5.5,.5,4,3],[6,1.75,4,2,5,0]]),
+  study('fence-line','Fence Line','fiddle',88,'Lean into the paired strings, then let a quick pickup carry you across the bar.',
+    ['fiddle','double-stops'],[
+      [.5,.5,4,5],[1,.75,4,5,5,5],[1.75,.25,4,7],[2,1,3,7,4,7],[3.5,.25,4,5],[3.75,.25,4,7],
+      [4,1,4,5,5,4],[5,.5,3,4],[5.5,.5,4,5],[6,1.75,3,6,5,5]]),
+  study('second-letter','Second Letter','thirds',78,'Answer the thumb with a soft pinch. Wait a beat before the reply.',
+    ['fingerstyle','thirds'],[
+      [0,.6,2,7],[.75,.75,3,6,4,5],[1.5,.5,4,7],[2,1,3,7,4,7],
+      [4,.5,2,6],[4.75,.75,3,4,4,5],[5.5,.4,5,4],[6,1.5,4,5,5,5]]),
+  study('still-point','Still Point','steel',70,'Keep the high A still as C♯ moves up to D. Let the voices settle together.',
+    ['voice-leading','double-stops'],[
+      [0,1.5,3,6,5,5],[2,1.5,3,7,5,5],[3.5,.5,4,7],[4,1.5,4,5,5,4],[5.5,.5,3,4],[6,1.75,3,6,5,5]]),
+);

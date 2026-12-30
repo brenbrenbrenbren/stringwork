@@ -6,6 +6,8 @@ import '@fontsource/jetbrains-mono/600.css';
 import '@fontsource/newsreader/400.css';
 import '@fontsource/newsreader/500.css';
 import './styles.css';
+import { playerFor } from './core/players';
+import { playerDirectory, styleStory } from './ui/players';
 import { PATTERNS, patternId, patternInfo } from './core/patterns';
 import { patternPanel } from './ui/patterns';
 
@@ -59,7 +61,6 @@ import { shelfView } from './ui/shelf';
 import { latestTake, openTakes, recordPanel, refreshTakeIndex, takeButton } from './ui/takes';
 import { Listener } from './audio/listen';
 import { targets, type Verdict } from './audio/judge';
-import { leaveDrawing, inkButtons, inkTools, exportInk, restoreInk } from './ui/ink';
 import { TabSheet } from './ui/tab';
 
 type View = 'discover' | 'practice' | 'write';
@@ -321,7 +322,7 @@ function practiceList(): Lick[] {
   const info = patternInfo(practiceOriginId);
   if (info) return PATTERNS.filter(l => {
     const other = patternInfo(l.id)!;
-    return other.mode === info.mode && other.pos === info.pos;
+    return other.mode === info.mode && other.pos === info.pos && (other.line!==9 || info.line===9);
   });
   const verdicts = new Map(prefs.swipes.map(s => [s.id, s.verdict]));
   const catalog = allCatalog().filter(l => {
@@ -748,7 +749,8 @@ function handleSwipe(lick: Lick, verdict: SwipeVerdict): void {
         : verdict === 'later'
           ? 'Saved for later'
           : 'Skipped';
-  toast(label);
+  const player=playerFor(lick.id);
+  toast(player && verdict!=='later' ? (verdict==='pass'?'Less':'More')+' like '+player.name+(verdict==='pass'?'':' · Saved') : label);
   renderMain();
   startCard();
 }
@@ -847,7 +849,6 @@ function renderMain(): void {
     else $(selector).removeAttribute('aria-current');
   }
   stage.classList.toggle('score', view === 'practice');
-  if (view !== 'practice' || earFirst) leaveDrawing();
   if (view === 'discover') renderDiscover(stage);
   else if (view === 'practice') renderPractice(stage);
   else renderWrite(stage);
@@ -886,7 +887,7 @@ function renderDiscover(stage: HTMLElement): void {
   const top = feed[0];
   const strip = `<div class="filter-strip">
     ${filters}
-    <button class="ghost taste-toggle" data-act="open-taste">${icon('taste')} Taste</button>
+    <button class="ghost taste-toggle" data-act="open-taste">My style</button>
     </div>`;
   if (!top) {
     const later = discoverFilter === 'later';
@@ -907,6 +908,7 @@ function renderDiscover(stage: HTMLElement): void {
   const cardLick = transposeLickToTonic(top.lick, prefs.homeTonic);
   const effectiveBpm = Math.round((cardLick.tempo * cardSpeedPct) / 100);
 
+  const influence=playerFor(top.lick.id);
   const details = describeLick(top.lick);
   const subtitle = [traitName(details.level), ...details.techniques.slice(0, 2)].join(' · ');
   const hint = top.reason || (prefs.tasteCount < 3 ? '← Skip     ↑ Love     Like →' : subtitle);
@@ -915,6 +917,8 @@ function renderDiscover(stage: HTMLElement): void {
     <div class="card-stack">
       <article id="swipe-card" data-id="${esc(top.lick.id)}" aria-labelledby="line-name">
         <div class="swipe-badge" aria-hidden="true"></div>
+        ${influence?`<button class="influence" data-act="players" data-player="${influence.name}">
+          <span>Inspired by <b>${influence.name}</b></span><span>${influence.instrument} ↗</span></button>`:''}
         <header class="line-meta">
           <div>
             <div class="line-kicker">${esc(traitName(details.style))} <span>·</span> ${effectiveBpm} bpm <span>·</span> ${cardLick.beats}/4</div>
@@ -968,6 +972,10 @@ function renderDiscover(stage: HTMLElement): void {
     if (!engine.isPlaying() || engine.awaitingGesture() || waitingForTap) startCard();
   }, () => {
     if (waitingForTap || engine.awaitingGesture()) void engine.getAudioContext().resume().catch(() => {});
+  }, dir=>{
+    const weights=updateTasteWeights(prefs.tasteWeights,details.features,dir,Math.round(cardHeardSec));
+    const next=getDiscoverCards({skip:top.lick.id,weights})[0]?.lick;
+    return next?'Next · '+(playerFor(next.id)?.name ?? traitName(describeLick(next).style)):'';
   });
 }
 
@@ -977,15 +985,16 @@ function openTaste(confirmReset = false): void {
     const resume = engine.isPlaying();
     stopAllAudio();
     refreshPlayButtons();
-    modal.addEventListener('close', () => { if (resume) startCard(); }, { once: true });
+    modal.addEventListener('close', () => { if (resume && view==='discover') startCard(); }, { once: true });
   }
   const count = prefs.tasteCount;
   const rows = tasteSummary(prefs.tasteWeights);
   modal.innerHTML = `
     <div class="sheet-head">
-      <h2>Your taste</h2>
+      <h2>My style</h2>
       <button data-act="close-modal">Done</button>
     </div>
+    ${styleStory(prefs,[...prefs.customLicks,...STARTER_REPERTOIRE,...PATTERNS])}
     <p class="taste-note">${count ? count + (count === 1 ? ' rating' : ' ratings') + ' on this device' : 'No ratings yet'} · Love counts twice. Quick skips count less. Later keeps a line unrated.</p>
     ${count ? `<table class="taste-table">
       <thead><tr><th></th><th>More of</th><th>Less of</th></tr></thead>
@@ -1263,11 +1272,9 @@ function renderPractice(stage: HTMLElement): void {
         <span class="roller-label">${mastered ? 'Learned' : '3-Key Goal'}</span>
         ${masteryChips}
         <button class="ghost" data-act="open-repertoire">Switch</button>
-        ${earFirst ? '' : inkButtons}
       </div>
     </div>
 
-    ${earFirst ? '' : inkTools}
     <div class="tab-box">
       <div class="tab-scroll" id="practice-tab"></div>
       ${
@@ -1326,7 +1333,6 @@ function renderPractice(stage: HTMLElement): void {
   updateTakeControls();
   refreshTempo();
   activeSheet = new TabSheet($('#practice-tab', stage), {
-    ink:{id:practiceOriginId,warn:toast},
     onBar: (barIdx) => {
       selectedNote = null;
       selectedBar = selectedBar === barIdx ? null : barIdx;
@@ -1952,6 +1958,16 @@ document.addEventListener('click', async (e) => {
       refreshPlayButtons();
       activeSheet?.movePage(act === 'score-prev' ? -1 : 1);
       break;
+    case 'players': {
+      const modal=$<HTMLDialogElement>('#modal');
+      if (!modal.open && engine.isPlaying()) modal.addEventListener('close',()=>startCard(),{once:true});
+      stopAllAudio();
+      refreshPlayButtons();
+      modal.innerHTML=playerDirectory(target.dataset.player??'',STARTER_REPERTOIRE);
+      if (!modal.open) modal.showModal();
+      modal.scrollTop=0;
+      break;
+    }
     case 'open-taste':
     case 'cancel-reset':
       openTaste();
@@ -2258,7 +2274,7 @@ document.addEventListener('click', async (e) => {
       openInPractice(draftSource, { tonic: draftLick.key.tonic });
       break;
     case 'export-backup': {
-      const blob = new Blob([exportPrivateBackup(prefs,await exportInk())], { type: 'application/json' });
+      const blob = new Blob([exportPrivateBackup(prefs)], { type: 'application/json' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
@@ -2276,10 +2292,7 @@ document.addEventListener('click', async (e) => {
         const file = input.files?.[0];
         if (!file) return;
         try {
-          const text = await file.text();
-          const restored = importPrivateBackup(text);
-          await restoreInk(JSON.parse(text).drawings);
-          prefs = restored;
+          prefs = importPrivateBackup(await file.text());
           stopAllAudio();
           leaveSet();
           availableVoices(prefs);
@@ -2320,6 +2333,10 @@ document.addEventListener('input', (e) => {
 
 document.addEventListener('change', e => {
   const select = e.target as HTMLSelectElement;
+  if (select.id === 'pattern-line') {
+    const p = patternInfo(practiceOriginId)!;
+    openPattern(p.mode,p.pos,Number(select.value),practiceLick.key.tonic);
+  }
   if (select.id === 'pattern-mode') {
     const p = patternInfo(practiceOriginId)!;
     openPattern(Number(select.value), p.pos, p.line, practiceLick.key.tonic);

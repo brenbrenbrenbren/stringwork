@@ -1610,23 +1610,39 @@ kbd {
   .brand .nav-pills { justify-content:space-between; width:100%; }
 }
 
-/* Handwritten score annotations */
-.ink-layer { pointer-events:none; fill:none; stroke-linecap:round; stroke-linejoin:round; }
-.ink-buttons, .ink-tools { display:flex; align-items:center; flex-wrap:wrap; }
-.ink-buttons { border-left:1px solid var(--hairline-strong); padding-left:5px; }
-.ink-tools { gap:2px; border-top:1px solid var(--hairline-strong); }
-.score .ink-tools button, .score .ink-buttons button {
-  min-height:44px; min-width:44px; padding:0 8px; font-size:14px; color:var(--ink-soft);
+/* Discover · a listening reference and its playable study */
+#swipe-card .influence {
+  display:flex; justify-content:space-between; align-items:center; border:0;
+  padding:0; min-height:44px; background:none; border-radius:0;
+  border-bottom:1px solid var(--hairline-strong); margin:0 0 14px;
+  font:400 15px var(--font-sans); color:var(--ink-soft);
 }
-.ink-tools i { display:inline-block; width:17px; height:17px; border-radius:50%; vertical-align:middle; }
-.score [data-ink][aria-pressed=true] { color:var(--amber); box-shadow:inset 0 -2px var(--amber); }
-.score [data-ink=finger] { margin-left:auto; }
-#practice-tab svg { -webkit-touch-callout:none; -webkit-user-select:none; user-select:none; }
-@media(max-width:520px) {
-  .score .ink-tools button, .score .ink-buttons button { padding-inline:4px; font-size:13px; }
-  .score .mastery-strip:has(.ink-buttons) { gap:0; }
-  .score .mastery-strip:has(.ink-buttons) .roller-label { display:none; }
+.influence b { color:var(--amber); font-weight:600; }
+.influence span:last-child, .player-entry small, .style-story small {
+  font:500 12px var(--font-mono); text-transform:uppercase; letter-spacing:.06em; color:var(--ink-soft);
 }
-.score .ink-tools:not([hidden]) + .tab-box #practice-tab {
-  max-height:clamp(200px,100dvh - 235px,64dvh);
+.player-entry { border-top:1px solid var(--hairline-strong); padding:22px 0; }
+.player-entry h3, .style-story p { font:500 27px/1.16 var(--font-serif); margin:7px 0 15px; }
+.player-entry p { margin:0; color:var(--ink-soft); }
+.player-entry a, .player-entry button, .style-story button {
+  display:flex; align-items:center; min-height:45px; color:var(--amber);
+  background:none; text-align:left; padding:0; border:0; text-decoration:none;
 }
+.player-entry button { width:100%; justify-content:space-between; gap:12px; border-top:1px solid var(--hairline); color:var(--ink); border-radius:0; }
+.player-entry button span { flex:none; color:var(--ink-soft); font-size:13px; }
+.style-story { margin:18px 0; }
+@media(max-width:720px) {
+  #swipe-card .influence { font-size:13px; margin-bottom:7px; }
+  .influence span:last-child { font-size:10px; }
+  .style-story p { font-size:22px; }
+}
+@media(max-height:510px) and (orientation:landscape) {
+  #swipe-card .influence { grid-column:1/-1; min-height:28px; margin:0; }
+  #swipe-card:has(.influence) { grid-template-rows:auto auto 1fr auto; }
+}
+#pattern-line { font:500 16px var(--font-sans); color:var(--amber); max-width:66%; }
+.pattern-row [data-act=pattern-line] { flex:none; }
+@media(max-width:410px) { #pattern-line { font-size:14px; max-width:62%; } }
+
+.swipe-badge { text-align:center; min-width:180px; border-radius:14px; padding:10px 16px; }
+.swipe-badge small { display:block; font-size:13px; font-weight:500; white-space:nowrap; }

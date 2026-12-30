@@ -68,6 +68,11 @@ try {
   assert.equal(await title(),'Late Turn');
   assert.equal(await page.locator('.sound-btn').innerText(), 'Connected nylon');
   await snapshot('feed');
+  await act('players');
+  assert.equal(await page.locator('.player-entry a').count(),5);
+  assert.match(await page.locator('.player-entry').first().innerText(),/Bryan Sutton/);
+  await snapshot('notebook');
+  await act('close-modal');
   if (safari) {
     await page.waitForFunction(() => window.strikes.length || document.getElementById('listen-hint')?.innerText.includes('Tap the card'));
     if (!await page.evaluate(() => window.strikes.length)) await page.locator('#discover-tab').tap();
@@ -92,6 +97,7 @@ try {
   assert.equal(loved.tasteCount, 1);
   assert.equal(loved.swipes[0].verdict, 'favourite');
   assert.ok(loved.tasteWeights['skill:slide'] >= 2);
+  assert.ok(loved.tasteWeights['player:Bryan Sutton'] >= 2);
   assert.ok(loved.tasteWeights['level:hard'] >= 2);
   await act('open-taste');
   assert.match(await page.locator('.taste-table').innerText(), /Slides/);

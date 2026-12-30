@@ -71,3 +71,34 @@ describe('Discover choices', () => {
     expect(reset.homeTonic).toBe(5);
   });
 });
+
+import { players, playerFor } from '../src/core/players';
+it('links every player study to playable music and gives opposite votes distinct next influences',()=>{
+  for(const p of players) {
+    expect(p.video).toMatch(/^[\w-]{11}$/);
+    for(const id of p.scores) expect(catalog.some(l=>l.id===id)).toBe(true);
+  }
+  for(const l of catalog) expect(playerFor(l.id)).toBeDefined();
+  const next=(v:'like'|'pass')=>rankDiscoverFeed(catalog.slice(1),
+    updateTasteWeights({},describeLick(PICKED_RUN).features,v,5),[],'for-you')[0].lick;
+  expect(playerFor(next('like').id)).toBe(playerFor(PICKED_RUN.id));
+  expect(playerFor(next('pass').id)).not.toBe(playerFor(PICKED_RUN.id));
+});
+
+import { styleStory } from '../src/ui/players';
+import { defaultPreferences } from '../src/ui/store';
+import { createProgress } from '../src/core/taste';
+it('separates changes in listening from logged practice and respects taste resets',()=>{
+  const prefs=defaultPreferences();
+  prefs.swipes=Array.from({length:12},(_,i)=>({
+    id:i<2?'late-turn':'side-light',verdict:'like',at:i,features:[],listenedSec:5,
+  }));
+  prefs.tasteCount=12;
+  prefs.progress['fence-line']={...createProgress('fence-line'),totalReps:9};
+  const html=styleStory(prefs,catalog);
+  expect(html).toMatch(/Earlier picks.*Bryan Sutton/s);
+  expect(html).toMatch(/Last 10 ratings.*Blake Mills/s);
+  expect(html).toMatch(/9 logged reps.*Stuart Duncan/s);
+  prefs.tasteCount=0;
+  expect(styleStory(prefs,catalog)).not.toContain('Bryan Sutton');
+});

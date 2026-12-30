@@ -4,9 +4,9 @@ An iPad-first guitar practice app. Pieces store timed notes and fingerings. Chan
 
 ## Play
 
-**Draw on the tab** in Practice or Patterns. Choose a pen color, Highlighter or Eraser. Apple Pencil draws while fingers scroll and tap. For touch drawing, enable **Finger** until you finish, then turn it off to scroll the tab. Undo also reverses Clear. Hide and Show leave the original marks intact. Each piece keeps its own drawings in local IndexedDB, including offline. Export Private Backup includes drawings. Import replaces drawings for included pieces and leaves other pieces alone. Recordings stay on this device.
+[Discover player studies](https://brenbrenbrenbren.github.io/stringwork/#discover). Tap the inspiration above a score for the Player notebook. Its videos open externally. The studies are original, editable note events, independent of the recordings. My style compares recent ratings with earlier picks and shows which influences and techniques recur in logged practice. Swipe slowly to preview the next influence.
 
-[Open Patterns](https://brenbrenbrenbren.github.io/stringwork/#patterns). Choose a scale and a fret range. The diagram reads like tab, with the thinnest string on top. R marks the root, peach labels mark the characteristic note and filled dots show the current phrase. Try the two lines, then follow the connecting stroke on the slide into the neighboring position. Play, Listen, looping, and recording work as in Practice. **+ Save** adds the line to Repertoire and Due today. The 54 lines are included in the offline app.
+[Open Patterns](https://brenbrenbrenbren.github.io/stringwork/#patterns). Choose a scale and a fret range. The diagram reads like tab, with the thinnest string on top. R marks the root, peach labels mark the characteristic note and filled dots show the current phrase. Start with the lower and higher string groups for triads and sevenths. The inversion cue names the lowest chord tone in each voicing. Choose Climbing sequence or Falling turn for melodic skips and turns, or tap Slide for the neighboring position. The optional scale warm-up is last in the menu and excluded from the normal rotation. Play, Listen, looping, and recording work as in Practice. **+ Save** adds the line to Repertoire and Due today. The 180 lines are included in the offline app.
 
 [Play Late Turn with Connected nylon](https://brenbrenbrenbren.github.io/stringwork/#connected). Tap **Play** for the four-bar line at 104 bpm, without backing. Listen for the slide into bar two. To learn it slowly, tap **Options → Start slow** before you play.
 
@@ -14,8 +14,8 @@ An iPad-first guitar practice app. Pieces store timed notes and fingerings. Chan
 
 - Swipe **right** to add a lick to Repertoire, **left** to skip it or **up** to love it. Love pins it in Repertoire and counts twice as much as Like.
 - The buttons along the bottom do the same things. **Undo** brings the last lick back and reverses its effect on your taste and saved lines. **Later** sets a lick aside without rating it.
-- **Taste** shows what your swipes suggest about style, feel, tempo, difficulty and technique. Quick skips count less. For You looks for a change of feel every fifth pick. Turn on **Fresh variations** to continue with new lines after the original set.
-- **Taste → Reset taste** clears the preferences on this device. It keeps Repertoire, Later, practice progress and the list of lines you’ve already heard.
+- **My style** shows what your swipes suggest about style, feel, tempo, difficulty and technique. Quick skips count less. For You looks for a change of feel every fifth pick. Turn on **Fresh variations** to continue with new lines after the original set.
+- **My style → Reset taste** clears the preferences on this device. It keeps Repertoire, Later, practice progress and the list of lines you’ve already heard.
 
 - **Sound** — Connected nylon is the default. Hammer-ons, pull-offs and slides change the pitch of the ringing string. Loop bar two of *Late Turn* to hear the slide arrive on D without a fresh pick. Tap the instrument name to switch to Picked nylon, Clean electric or Fingerstyle. The switch keeps the notes and tempo. Discover plays just the line until you turn on Chords.
 - **Mac** — Open `dist/Stringwork.html` after building for a single-file copy with instruments and fonts. The `#listen` address still opens the fingerstyle example.
@@ -91,3 +91,9 @@ Use Node 20.1+ and npm. Run `npm ci`, then `npm run dev` for development or `npm
 `npm run build` also generates `dist/sw.js` from `scripts/offline-worker.js` and the public asset list. Publish it beside the built index over HTTPS. The worker checks file digests and maintains separate player and guitar caches under the deployment scope. Test the built version with `WEBKIT=1 node test/device-e2e.mjs` for offline reload, interrupted downloads, microphone capture with simulated input, comparison, export and deletion.
 
 Personal history and editable lines stay in browser storage. The browser stores microphone audio and its index in a separate local IndexedDB database. Only a configured Mac bridge receives note plans to render. Keep backups, private recordings, plugin states, render caches and paid sample libraries out of git.
+
+## Adding a player with a research agent
+
+On request, research a guitarist or fiddler and choose a public performance or lesson with a stable direct link. Write a concise listening cue that describes an audible choice, then compose a new two-bar answer over common changes. Do not download audio or copy a recorded passage. For an exact transcription, use notes or a recording supplied by the player privately.
+
+Add an entry in `src/core/players.ts` with the video ID, cue, and stable score IDs. In `src/core/repertoire.ts`, add the corresponding `study` or `makeLick` score (timed notes with MIDI pitch derived from string and fret). Use a fresh ID for new music, so old saves and practice history still refer to their original score. Run `npm test`, `npm run test:e2e`, and audition before publishing. The static app only opens clips on demand. It never sends taste data to an agent.

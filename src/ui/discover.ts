@@ -39,7 +39,7 @@ export function swipeDirection(dx: number, dy: number): Direction | undefined {
 /** The score follows the music and has explicit paging, so a vertical flick
  * inside the score can mean Love without also scrolling the page. */
 export function wireCardSwipe(card: HTMLElement, vote: (verdict: Direction) => void, tap: () => void,
-                              activate: () => void) {
+                              activate: () => void, preview?: (direction: Direction) => string) {
   const badge = card.querySelector<HTMLElement>('.swipe-badge')!;
   const labels: Record<Direction, string> = {like: 'Like', pass: 'Skip', favourite: 'Love'};
   let start: { x: number; y: number; time: number; id: number; moved: boolean } | undefined;
@@ -68,6 +68,12 @@ export function wireCardSwipe(card: HTMLElement, vote: (verdict: Direction) => v
     if (dir && card.dataset.intent !== dir) {
       card.dataset.intent = dir;
       badge.textContent = labels[dir];
+      const hint=preview?.(dir);
+      if (hint) {
+        const next=document.createElement('small');
+        next.textContent=hint;
+        badge.append(next);
+      }
     }
     const distance = dir === 'favourite' ? -dy : Math.abs(dx);
     badge.style.opacity = dir ? String(Math.min(1, distance / 68)) : '0';

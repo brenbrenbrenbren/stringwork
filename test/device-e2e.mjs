@@ -141,15 +141,6 @@ try {
   await click('.line-editor [type=submit]');
   await page.locator('.practice-title:has-text("Evening study")').waitFor();
   await page.evaluate(() => { const now = Date.now; Date.now = () => now() - 7 * 86400000; });
-  await click('[data-ink=draw]');
-  await page.locator('#practice-tab svg').evaluate(el=>{
-    const box=el.getBoundingClientRect();
-    for(const type of ['pointerdown','pointerup']) el.dispatchEvent(new PointerEvent(type,{
-      pointerType:'pen',pointerId:11,clientX:box.left+52,clientY:box.top+56,bubbles:true
-    }));
-  });
-  await page.locator('.ink-layer path').waitFor({state:'attached'});
-  await click('[data-ink=draw]');
   await record(850);
   await count(1);
   assert.deepEqual(await takeCount(), [1,1]);
@@ -160,7 +151,6 @@ try {
   await count(1);
   await click('[data-open-lick]');
   assert.equal(await page.locator('.practice-title').innerText(), 'Evening study');
-  await page.locator('.ink-layer path').waitFor({state:'attached'});
   assert.equal(await page.locator('#take-panel').isVisible(), false);
   await click('[data-practice-shift="0"]');
   assert.match(await page.locator('.take-caption').innerText(), /· G$/);

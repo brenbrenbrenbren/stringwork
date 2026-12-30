@@ -1,4 +1,5 @@
 import type { AppPreferences, FootswitchMap, SoundConfig } from '../core/types';
+import { playerFor } from '../core/players';
 import { STARTER_REPERTOIRE } from '../core/repertoire';
 import { describeLick, updateTasteWeights } from '../core/taste';
 
@@ -62,10 +63,18 @@ function restoreTaste(data: Partial<AppPreferences>) {
       if (line) inferred = updateTasteWeights(inferred, describeLick(line).features, swipe.verdict, swipe.listenedSec);
     }
   }
+  const count=data.tasteCount ?? swipes.filter(s=>s.verdict!=='later').length;
+  // Only infer player names from the ratings still active after a reset.
+  if (data.tasteCount !== undefined && count && !Object.keys(weights).some(k=>k.startsWith('player:'))) {
+    for (const swipe of swipes.filter(s=>s.verdict!=='later').slice(-count)) {
+      const player=playerFor(swipe.id);
+      if (player) inferred=updateTasteWeights(inferred,['player:'+player.name],swipe.verdict,swipe.listenedSec);
+    }
+  }
   return {
     swipes,
     tasteWeights: { ...inferred, ...weights },
-    tasteCount: data.tasteCount ?? swipes.filter(s => s.verdict !== 'later').length,
+    tasteCount: count,
   };
 }
 
@@ -100,9 +109,9 @@ export function savePreferences(prefs: AppPreferences): boolean {
   }
 }
 
-export function exportPrivateBackup(prefs: AppPreferences, drawings?: unknown): string {
+export function exportPrivateBackup(prefs: AppPreferences): string {
   const sound = { ...prefs.sound, studioEndpoint: '', studioToken: '' };
-  return JSON.stringify({ exportedAt: new Date().toISOString(), app: 'stringwork', drawings, data: { ...prefs, sound } }, null, 2);
+  return JSON.stringify({ exportedAt: new Date().toISOString(), app: 'stringwork', data: { ...prefs, sound } }, null, 2);
 }
 
 export function importPrivateBackup(jsonText: string): AppPreferences {
