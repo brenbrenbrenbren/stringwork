@@ -168,12 +168,11 @@ export class Listener {
       }
       const saved=profile();
       const result = judgeRep(plan, frames, start, saved?.delay ?? delay, saved?.level);
-      if (result.grade === 'unclear') {
-        this.stop();
-      } else {
+      if (result.grade === 'unclear') this.stop();
+      this.events.result(result);
+      if (!this.stopped) {
         this.next = window.setTimeout(() => this.listen(ctx, node), this.events.pause?.() ?? 850);
       }
-      this.events.result(result);
     };
     this.timer = window.setInterval(tick, 22);
     tick();

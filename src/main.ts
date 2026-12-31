@@ -570,6 +570,7 @@ function setHomeTonic(newTonic: number): void {
 
 let rollerTimer = 0;
 let rollerDragging = false;
+let rollerAbort: AbortController | undefined;
 // WebKit can run the module before the external stylesheet has sized the
 // reel. Recenter on the saved key after layout, including device rotation.
 const rollerLayout = new ResizeObserver(() => {
@@ -626,6 +627,9 @@ function wireRoller(): void {
   let startX = 0;
   let startScroll = 0;
   let moved = false;
+  rollerAbort?.abort();
+  rollerAbort = new AbortController();
+  rollerDragging = false;
   reel.addEventListener('pointerdown', (e) => {
     if (e.pointerType !== 'mouse') return;
     rollerDragging = true;
@@ -637,12 +641,12 @@ function wireRoller(): void {
     if (!rollerDragging) return;
     if (Math.abs(e.clientX - startX) > 4) moved = true;
     if (moved) reel.scrollLeft = startScroll - (e.clientX - startX);
-  });
+  }, { signal: rollerAbort.signal });
   window.addEventListener('pointerup', () => {
     if (!rollerDragging) return;
     rollerDragging = false;
     if (moved) reel.dispatchEvent(new Event('scroll'));
-  });
+  }, { signal: rollerAbort.signal });
 }
 
 /* ---------- Discover Logic ---------- */
@@ -2461,7 +2465,7 @@ document.addEventListener('click', async (e) => {
       a.href = url;
       a.download = `stringwork-private-backup-${new Date().toISOString().slice(0, 10)}.json`;
       a.click();
-      URL.revokeObjectURL(url);
+      setTimeout(() => URL.revokeObjectURL(url), 10000);
       toast('Exported private backup JSON.');
       break;
     }
@@ -2547,7 +2551,7 @@ document.addEventListener('keydown', (e) => {
     return;
   }
   const modal = document.getElementById('modal') as HTMLDialogElement | null;
-  if (modal?.open) return;
+  if (modal?.open || e.metaKey || e.ctrlKey || e.altKey) return;
 
   const k = e.key;
   const low = k.toLowerCase();

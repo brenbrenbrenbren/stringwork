@@ -117,8 +117,13 @@ export function exportPrivateBackup(prefs: AppPreferences): string {
 }
 
 export function importPrivateBackup(jsonText: string): AppPreferences {
-  const parsed = JSON.parse(jsonText) as { data?: Partial<AppPreferences> } & Partial<AppPreferences>;
-  const data = parsed.data ?? parsed;
+  const parsed = JSON.parse(jsonText) as { app?: unknown; format?: unknown; data?: Partial<AppPreferences> } & Partial<AppPreferences>;
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('Invalid backup file.');
+  const data = parsed.data !== undefined ? parsed.data : parsed;
+  if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error('Invalid backup file.');
+  const recognized = parsed.app === 'stringwork' || ['homeTonic', 'progress', 'swipes', 'sound', 'customLicks', 'tasteWeights']
+    .some((k) => k in data);
+  if (parsed.format === 'stringwork-discover-1' || !recognized) throw new Error('Invalid backup file.');
   const base = defaultPreferences();
   return {
     ...base,
@@ -126,5 +131,8 @@ export function importPrivateBackup(jsonText: string): AppPreferences {
     ...restoreTaste(data),
     sound: { ...restoreSound(data.sound, base.sound), studioEndpoint: '', studioToken: '' },
     footswitch: { ...base.footswitch, ...(data.footswitch ?? {}) },
+    progress: data.progress && typeof data.progress === 'object' && !Array.isArray(data.progress) ? data.progress : {},
+    customLicks: Array.isArray(data.customLicks) ? data.customLicks : [],
+    routines: Array.isArray(data.routines) ? data.routines : [],
   };
 }

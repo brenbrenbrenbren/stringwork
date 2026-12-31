@@ -43,7 +43,8 @@ const record = async ms => {
   assert.ok(await page.evaluate(() => navigator.mediaDevices?.getUserMedia === window.fakeInput && !!window.fakeInput));
   await tap('record');
   await page.locator('.recording:has-text("Recording")').waitFor();
-  await page.waitForTimeout(ms);
+  const start = await page.evaluate(() => window.micTime());
+  await page.waitForFunction(({ start, sec }) => window.micTime() >= start + sec, { start, sec: ms / 1000 });
   await tap('record');
   await page.waitForFunction(() => document.querySelector('#toast')?.textContent.startsWith('Take saved'));
   await page.locator('.recording').waitFor({ state: 'hidden' });
@@ -75,6 +76,7 @@ const takeCount = () => page.evaluate(async () => {
 // is a quiet noise buffer sent directly to a stream in this temporary profile.
 await context.addInitScript(() => {
   let mic;
+  window.micTime = () => mic?.currentTime ?? 0;
   const original = AudioBufferSourceNode.prototype.start;
   window.starts = [];
   AudioBufferSourceNode.prototype.start = function (...args) {
