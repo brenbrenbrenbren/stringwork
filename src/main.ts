@@ -2404,7 +2404,13 @@ document.addEventListener('click', async (e) => {
     case 'save-draft': {
       const saved = structuredClone(draftLick);
       prefs.customLicks = [saved, ...prefs.customLicks.filter((l) => l.id !== saved.id)];
-      prefs.progress[saved.id] ??= createProgress(saved.id, 'repertoire');
+      const prev = prefs.progress[saved.id];
+      // A line already practised (shelf 'practice') or set aside ('later') moves to Repertoire.
+      // A loved line stays a favourite, which is already part of Repertoire.
+      if (!prev) prefs.progress[saved.id] = createProgress(saved.id, 'repertoire');
+      else if (prev.shelf !== 'repertoire' && prev.shelf !== 'favourite') {
+        prefs.progress[saved.id] = { ...prev, shelf: 'repertoire', dueAt: Date.now(), updatedAt: Date.now() };
+      }
       persist();
       toast('Saved to Repertoire.');
       break;
@@ -2583,6 +2589,21 @@ document.addEventListener('keydown', (e) => {
     e.preventDefault();
     if (coach) overrideGrade(false);
     else document.querySelector<HTMLButtonElement>('[data-act="rep-miss"]')?.click();
+  } else if (low === f.loop && view === 'practice') {
+    e.preventDefault();
+    autoNext = false;
+    if (selectedBar !== null) {
+      // Same as the bar's Loop bar / Clear loop / Loop to here button.
+      if (loopBars && loopBars[0] <= selectedBar && loopBars[1] > selectedBar) loopBars = null;
+      else if (loopBars) loopBars = [Math.min(loopBars[0], selectedBar), Math.max(loopBars[1], selectedBar + 1)];
+      else loopBars = [selectedBar, selectedBar + 1];
+    } else if (loopBars) {
+      loopBars = null;
+    } else {
+      loopBars = [0, practiceLick.bars.length];
+    }
+    refreshAudio();
+    renderMain();
   } else if (low === f.record && view === 'practice') {
     e.preventDefault();
     document.querySelector<HTMLButtonElement>('[data-act="record"]')?.click();
