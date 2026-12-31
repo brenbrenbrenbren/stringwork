@@ -31,7 +31,7 @@ import threading
 import wave
 from concurrent.futures import Future
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from http.cookies import SimpleCookie
+from http.cookies import CookieError, SimpleCookie
 from pathlib import Path
 
 OPEN_MIDI = [40, 45, 50, 55, 59, 64]
@@ -616,7 +616,11 @@ def serve(port: int, plugin_override: str = "", host: str = "127.0.0.1",
                 self.end_headers()
                 return False
             cookie = SimpleCookie()
-            cookie.load(self.headers.get("Cookie", ""))
+            try:
+                cookie.load(self.headers.get("Cookie", ""))
+            except CookieError:
+                self.send_error(403, "Scan the current code from the Mac.")
+                return False
             if ("swplayer" not in cookie or cookie["swplayer"].value != session or
                     (self.command == "POST" and self.headers.get("Origin") != "http://" + address)):
                 self.send_error(403, "Scan the current code from the Mac.")

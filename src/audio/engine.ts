@@ -1,5 +1,5 @@
 import { playingTouches, playTouch, warmTouches } from './noises';
-import { fingerPosition, guitarSample, loadGuitarNotes, sampleBytes, trimGuitarNotes, isSampledGuitar, guitarAsset, tuningCents, type SampledGuitar } from './samples';
+import { fingerPosition, guitarSample, loadGuitarNotes, trimGuitarNotes, isSampledGuitar, guitarAsset, tuningCents, type SampledGuitar } from './samples';
 import { chordTones, mod12, pitch } from '../core/theory';
 import { connectedRoom, connectedStrokes, playStroke, STRING_RELEASE, type Stroke } from './connected';
 import type { Articulation, NoteEvent, PlayMode, SoundConfig, Span, VoiceId } from '../core/types';
@@ -18,7 +18,6 @@ export interface PlayPlan {
 
 type LegacyBank = 'steel' | 'nylon' | 'violin';
 type LocalVoice = LegacyBank | SampledGuitar;
-type SampleManifest = Record<'steel' | 'nylon' | 'violin', Record<string, { mv?: string; hv?: string }>>;
 
 interface ActiveVoice {
   src: AudioBufferSourceNode;
@@ -38,14 +37,12 @@ let masterGain: GainNode | null = null;
 let roomSend: GainNode | null = null;
 let nylonRoom: AudioNode | undefined;
 let roomLoading: Promise<void> | undefined;
-let manifest: SampleManifest | null = null;
 
 const bankBuffers: Record<'steel' | 'nylon' | 'violin', Map<number, { mv?: AudioBuffer; hv?: AudioBuffer }>> = {
   steel: new Map(),
   nylon: new Map(),
   violin: new Map(),
 };
-const loadingBanks = new Map<string, Promise<void>>();
 const studioCache = new Map<string, AudioBuffer>();
 let studioBridgeVoices: string[] = [];
 const playingSources = new Set<AudioBufferSourceNode | OscillatorNode>();
@@ -236,40 +233,6 @@ function ensureContext(): AudioContext {
   return ctx;
 }
 
-async function ensureVoiceLoaded(voice: LegacyBank): Promise<void> {
-  const c = ensureContext();
-  if (c.state === 'suspended') await c.resume();
-  const bankKey = voice;
-
-  const pending = loadingBanks.get(bankKey);
-  if (pending) return pending;
-
-  const job = (async () => {
-    if (!manifest) {
-      manifest = JSON.parse(new TextDecoder().decode(await sampleBytes('audio/manifest.json'))) as SampleManifest;
-    }
-    const entries = Object.entries(manifest[bankKey] ?? {});
-    await Promise.all(
-      entries.map(async ([midiStr, paths]) => {
-        const midi = Number(midiStr);
-        const rec: { mv?: AudioBuffer; hv?: AudioBuffer } = {};
-        for (const layer of ['mv', 'hv'] as const) {
-          const rel = paths[layer];
-          if (!rel) continue;
-          rec[layer] = await c.decodeAudioData(await sampleBytes(rel));
-        }
-        if (rec.mv || rec.hv) bankBuffers[bankKey].set(midi, rec);
-      }),
-    );
-  })().catch((err) => {
-    loadingBanks.delete(bankKey);
-    throw err;
-  });
-
-  loadingBanks.set(bankKey, job);
-  return job;
-}
-
 function nearestSample(
   bankKey: LocalVoice,
   midi: number,
@@ -452,7 +415,7 @@ function buildBackingHits(plan: PlayPlan): ScheduledHit[] {
       });
     };
 
-    // Unhurried warm acoustic thumb + soft brush on downbeat, subtle pulse on beat 3 (or beat 2 in 3/4)
+    // Unhurried warm acoustic thumb + soft brush on downbeat, subtle pulse on beat 3 (also in 3/4)
     addChord(0, s.d, [bass, ...voicing], 0.92);
     if (s.d >= 3) {
       const mid = plan.beats === 3 ? 2 : 2;
@@ -622,7 +585,6 @@ async function prepareHits(plan: PlayPlan, turn: number): Promise<ScheduledHit[]
     await Promise.all([samples, roomLoading]);
   } else {
     await samples;
-    if (plan.voice !== 'studio' && !isSampledGuitar(plan.voice)) await ensureVoiceLoaded(plan.voice);
   }
   return hits;
 }

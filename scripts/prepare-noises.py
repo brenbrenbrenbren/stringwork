@@ -2,6 +2,7 @@
 python3 scripts/prepare-noises.py path/to/green-v1.zip (numpy, scipy, ffmpeg)
 """
 import io
+from pathlib import Path
 import subprocess
 import sys
 import zipfile
@@ -32,4 +33,4 @@ with zipfile.ZipFile(sys.argv[1]) as archive:
         x[-fade:] *= np.cos(np.linspace(0, np.pi/2, fade))**2
         slot[240:240+len(x)] = x * min(.82/max(abs(x)), .115/np.sqrt(np.mean(x*x)))
 subprocess.run(['ffmpeg','-v','error','-y','-f','f32le','-ar','24000','-ac','1','-i','-',
-                '-b:a','64k','-map_metadata','-1','public/audio/playing.mp3'],input=slots.tobytes(),check=True)
+                '-b:a','64k','-map_metadata','-1',str(Path(__file__).resolve().parents[1] / 'public/audio/playing.mp3')],input=slots.tobytes(),check=True)

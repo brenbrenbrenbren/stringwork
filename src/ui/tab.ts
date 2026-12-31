@@ -205,8 +205,10 @@ export class TabSheet {
     if (s.marks) {
       // Fit two complete systems on a music stand, including the stems.
       const available = parseFloat(getComputedStyle(this.host).maxHeight);
-      this.gap = Math.min(30, Math.max(19, Math.floor((available - 198) / 10)));
-      this.rowH = this.headH + this.gap * 5 + this.footH;
+      if (Number.isFinite(available)) {
+        this.gap = Math.min(30, Math.max(19, Math.floor((available - 198) / 10)));
+        this.rowH = this.headH + this.gap * 5 + this.footH;
+      }
     }
     if (s.compact) {
       this.compactHeight = this.host.clientHeight;

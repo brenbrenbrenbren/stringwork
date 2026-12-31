@@ -570,6 +570,7 @@ function setHomeTonic(newTonic: number): void {
 
 let rollerTimer = 0;
 let rollerDragging = false;
+let rollerAbort: AbortController | undefined;
 // WebKit can run the module before the external stylesheet has sized the
 // reel. Recenter on the saved key after layout, including device rotation.
 const rollerLayout = new ResizeObserver(() => {
@@ -626,6 +627,9 @@ function wireRoller(): void {
   let startX = 0;
   let startScroll = 0;
   let moved = false;
+  rollerAbort?.abort();
+  rollerAbort = new AbortController();
+  rollerDragging = false;
   reel.addEventListener('pointerdown', (e) => {
     if (e.pointerType !== 'mouse') return;
     rollerDragging = true;
@@ -637,12 +641,12 @@ function wireRoller(): void {
     if (!rollerDragging) return;
     if (Math.abs(e.clientX - startX) > 4) moved = true;
     if (moved) reel.scrollLeft = startScroll - (e.clientX - startX);
-  });
+  }, { signal: rollerAbort.signal });
   window.addEventListener('pointerup', () => {
     if (!rollerDragging) return;
     rollerDragging = false;
     if (moved) reel.dispatchEvent(new Event('scroll'));
-  });
+  }, { signal: rollerAbort.signal });
 }
 
 /* ---------- Discover Logic ---------- */
@@ -2400,7 +2404,13 @@ document.addEventListener('click', async (e) => {
     case 'save-draft': {
       const saved = structuredClone(draftLick);
       prefs.customLicks = [saved, ...prefs.customLicks.filter((l) => l.id !== saved.id)];
-      prefs.progress[saved.id] ??= createProgress(saved.id, 'repertoire');
+      const prev = prefs.progress[saved.id];
+      // A line already practised (shelf 'practice') or set aside ('later') moves to Repertoire.
+      // A loved line stays a favourite, which is already part of Repertoire.
+      if (!prev) prefs.progress[saved.id] = createProgress(saved.id, 'repertoire');
+      else if (prev.shelf !== 'repertoire' && prev.shelf !== 'favourite') {
+        prefs.progress[saved.id] = { ...prev, shelf: 'repertoire', dueAt: Date.now(), updatedAt: Date.now() };
+      }
       persist();
       toast('Saved to Repertoire.');
       break;
@@ -2461,7 +2471,7 @@ document.addEventListener('click', async (e) => {
       a.href = url;
       a.download = `stringwork-private-backup-${new Date().toISOString().slice(0, 10)}.json`;
       a.click();
-      URL.revokeObjectURL(url);
+      setTimeout(() => URL.revokeObjectURL(url), 10000);
       toast('Exported private backup JSON.');
       break;
     }
@@ -2547,7 +2557,7 @@ document.addEventListener('keydown', (e) => {
     return;
   }
   const modal = document.getElementById('modal') as HTMLDialogElement | null;
-  if (modal?.open) return;
+  if (modal?.open || e.metaKey || e.ctrlKey || e.altKey) return;
 
   const k = e.key;
   const low = k.toLowerCase();
@@ -2579,6 +2589,21 @@ document.addEventListener('keydown', (e) => {
     e.preventDefault();
     if (coach) overrideGrade(false);
     else document.querySelector<HTMLButtonElement>('[data-act="rep-miss"]')?.click();
+  } else if (low === f.loop && view === 'practice') {
+    e.preventDefault();
+    autoNext = false;
+    if (selectedBar !== null) {
+      // Same as the bar's Loop bar / Clear loop / Loop to here button.
+      if (loopBars && loopBars[0] <= selectedBar && loopBars[1] > selectedBar) loopBars = null;
+      else if (loopBars) loopBars = [Math.min(loopBars[0], selectedBar), Math.max(loopBars[1], selectedBar + 1)];
+      else loopBars = [selectedBar, selectedBar + 1];
+    } else if (loopBars) {
+      loopBars = null;
+    } else {
+      loopBars = [0, practiceLick.bars.length];
+    }
+    refreshAudio();
+    renderMain();
   } else if (low === f.record && view === 'practice') {
     e.preventDefault();
     document.querySelector<HTMLButtonElement>('[data-act="record"]')?.click();
